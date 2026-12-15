@@ -65,25 +65,55 @@ export default function MonitorPage() {
   }
 
   async function loadRecords() {
-    const stored = await db.classRecords.where("date").equals(date).toArray();
-    if (stored.length) {
-      setRecords(stored);
+    const weekday = new Date(`${date}T12:00:00`).getDay();
+    const allClasses = await db.timetableClasses.toArray();
+
+    const effectiveDates = allClasses
+      .map((item) => item.effectiveFrom)
+      .filter((effectiveFrom) => effectiveFrom <= date)
+      .sort()
+      .reverse();
+    const effectiveFrom = effectiveDates[0];
+
+    const timetableClasses = effectiveFrom
+      ? allClasses.filter((item) => item.effectiveFrom === effectiveFrom && item.dayOfWeek === weekday)
+      : [];
+
+    if (!timetableClasses.length) {
+      setRecords([]);
       return;
     }
 
-    const seeded = demoClasses.map((item) => ({
-      ...item,
-      id: crypto.randomUUID(),
-      date,
-      status: "Present" as MonitoringStatus,
-      reason: "",
-      remarks: "",
-      lateTime: "",
-      reportedBy: "Hamza",
-      updatedAt: new Date().toISOString(),
-    }));
-    await db.classRecords.bulkPut(seeded);
-    setRecords(seeded);
+    const stored = await db.classRecords.where("date").equals(date).toArray();
+    const recordsForDate = timetableClasses.map((item) => {
+      const key = `${item.slot}|${item.room}|${item.section}|${item.subjectCode}`;
+      const existing = stored.find((record) => `${record.slot}|${record.room}|${record.section}|${record.subjectCode}` === key);
+      if (existing) return existing;
+
+      return {
+        id: crypto.randomUUID(),
+        date,
+        slot: item.slot,
+        subjectName: item.subjectName,
+        subjectCode: item.subjectCode,
+        teacherCode: item.teacherCode,
+        teacherName: item.teacherName,
+        department: item.department,
+        programme: item.programme,
+        section: item.section,
+        room: item.room,
+        lectureType: item.lectureType,
+        status: "Present" as MonitoringStatus,
+        reason: "",
+        remarks: "",
+        lateTime: "",
+        reportedBy: "Hamza",
+        updatedAt: new Date().toISOString(),
+      };
+    });
+
+    await db.classRecords.bulkPut(recordsForDate);
+    setRecords(recordsForDate);
   }
 
   async function updateRecord(id: string, patch: Partial<ClassRecord>) {

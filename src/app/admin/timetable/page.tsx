@@ -6,6 +6,7 @@ import { ArrowLeft, Check, FileText, Upload } from "lucide-react";
 import { db, type ExtractedBox, type TimetableImport, type TimetableSet } from "@/lib/db";
 import { queueTimetableSet } from "@/lib/sync";
 import { getLocalSession, signOutLocal } from "@/lib/auth";
+import { parseProgrammePdf } from "@/lib/timetable";
 
 pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.js";
 
@@ -26,11 +27,18 @@ export default function AdminTimetablePage() {
   const [previewText, setPreviewText] = useState<Record<PerspectiveKey, string[]>>({ programme: [], teacher: [], room: [] });
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [detectedClasses, setDetectedClasses] = useState(0);
+  const [history, setHistory] = useState<TimetableSet[]>([]);
 
   useEffect(() => {
     const session = getLocalSession();
     if (session?.role !== "admin") window.location.replace(session ? "/monitor" : "/login");
+    void refreshHistory();
   }, []);
+
+  async function refreshHistory() {
+    setHistory(await db.timetableSets.orderBy("createdAt").reverse().toArray());
+  }
 
   async function inspectFile(key: PerspectiveKey, file: File | undefined) {
     if (!file) {
@@ -118,6 +126,15 @@ export default function AdminTimetablePage() {
     );
 
     await db.extractedBoxes.bulkPut(boxRows);
+
+    const importedClasses = await parseProgrammePdf(files.programme!, effectiveFrom);
+    await db.timetableClasses.where("effectiveFrom").equals(effectiveFrom).delete();
+    await db.timetableClasses.bulkPut(importedClasses);
+
+    const readySet: TimetableSet = { ...set, status: "ready", detectedClasses: importedClasses.length };
+    await db.timetableSets.put(readySet);
+    setDetectedClasses(importedClasses.length);
+    await refreshHistory();
     setSaved(true);
     setBusy(false);
   }
@@ -181,10 +198,34 @@ export default function AdminTimetablePage() {
           ))}
         </div>
 
+        {saved && <p className="detected-count"><Check size={16} /> {detectedClasses} classes detected and saved</p>}
+
         <button className="save-set-button" disabled={!complete || busy} onClick={saveCombinedSet}>
           {saved ? <Check size={18} /> : null}
           {saved ? "Timetable set saved locally" : busy ? "Processing PDFs" : "Save all three PDFs as one timetable set"}
         </button>
+
+        <section className="import-history">
+          <div className="history-heading">
+            <div><p className="eyebrow">Import history</p><h2>Saved timetable sets</h2></div>
+            <span>{history.length} saved</span>
+          </div>
+          {history.map((item) => (
+            <article className="history-row" key={item.id}>
+              <div>
+                <strong>Effective {item.effectiveFrom}</strong>
+                <p>{item.detectedClasses ?? 0} classes detected · {item.status}</p>
+              </div>
+              <div className="history-files">
+                <span>Programme: {item.programmeFile}</span>
+                <span>Teacher: {item.teacherFile}</span>
+                <span>Room: {item.roomFile}</span>
+              </div>
+              <time>{new Date(item.createdAt).toLocaleString()}</time>
+            </article>
+          ))}
+          {history.length === 0 && <p className="history-empty">No timetable sets have been saved yet.</p>}
+        </section>
       </section>
     </main>
   );

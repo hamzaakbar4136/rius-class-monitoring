@@ -46,12 +46,30 @@ export type TimetableSet = {
   roomPages: number;
   createdAt: string;
   status: "draft" | "ready";
+  detectedClasses?: number;
   syncState?: SyncState;
   syncUpdatedAt?: string;
 };
 
 export type MonitoringStatus = "Present" | "Absent" | "Late" | "Unchecked";
 export type MakeupStatus = "Pending" | "Completed" | "Cancelled";
+export type TimetableClass = {
+  id: string;
+  effectiveFrom: string;
+  dayOfWeek: number;
+  slot: string;
+  subjectCode: string;
+  subjectName: string;
+  teacherCode: string;
+  teacherName: string;
+  department: string;
+  programme: string;
+  section: string;
+  room: string;
+  lectureType: "Lecture" | "Lab";
+  sourcePage: number;
+  confidence: "high" | "review";
+};
 
 export type ClassRecord = {
   id: string;
@@ -123,6 +141,7 @@ const db = new Dexie("rius-monitor") as Dexie & {
   syncOutbox: EntityTable<SyncOutboxItem, "id">;
   excelRows: EntityTable<ExcelRow, "id">;
   appUsers: EntityTable<AppUser, "id">;
+  timetableClasses: EntityTable<TimetableClass, "id">;
 };
 
 db.version(1).stores({
@@ -177,6 +196,17 @@ db.version(7).stores({
   syncOutbox: "id, entity, entityId, createdAt, attempts",
   excelRows: "id, date, resourcePerson, status, makeupStatus, sourceSheet",
   appUsers: "id, &email, role, active, createdAt",
+});
+
+db.version(8).stores({
+  timetableImports: "id, effectiveFrom, perspective, status, createdAt",
+  extractedBoxes: "id, importId, page, corrected",
+  classRecords: "id, date, slot, teacherCode, room, status, makeupStatus, makeupDate, syncState",
+  timetableSets: "id, effectiveFrom, status, createdAt, syncState",
+  syncOutbox: "id, entity, entityId, createdAt, attempts",
+  excelRows: "id, date, resourcePerson, status, makeupStatus, sourceSheet",
+  appUsers: "id, &email, role, active, createdAt",
+  timetableClasses: "id, effectiveFrom, dayOfWeek, slot, teacherCode, room, confidence",
 });
 
 export { db };
