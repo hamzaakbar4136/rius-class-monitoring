@@ -2,11 +2,13 @@
 
 import { useEffect, useState } from "react";
 import * as pdfjs from "pdfjs-dist";
-import { ArrowLeft, Check, FileText, Upload } from "lucide-react";
+import * as XLSX from "xlsx";
+import { ArrowLeft, Check, Download, FileSpreadsheet, FileText, Upload } from "lucide-react";
 import { db, type ExtractedBox, type TimetableImport, type TimetableSet } from "@/lib/db";
 import { queueTimetableSet } from "@/lib/sync";
 import { getLocalSession, signOutLocal } from "@/lib/auth";
 import { parseProgrammePdf } from "@/lib/timetable";
+import type { TimetableClass } from "@/lib/db";
 
 pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.js";
 
@@ -20,6 +22,27 @@ type PerspectiveKey = typeof perspectives[number]["key"];
 
 type SelectedFiles = Record<PerspectiveKey, File | null>;
 
+const structuredColumns = [
+  "Day", "Slot", "Subject Code", "Subject Name", "Teacher Code", "Teacher Name",
+  "Department", "Programme", "Section", "Room", "Lecture Type",
+];
+
+function structuredValue(row: Record<string, unknown>, names: string[]) {
+  const normalizedNames = names.map((name) => name.toLowerCase().trim());
+  const match = Object.entries(row).find(([key]) => normalizedNames.includes(key.toLowerCase().trim()));
+  return match?.[1] == null ? "" : String(match[1]).trim();
+}
+
+function dayNumber(value: string) {
+  const normalized = value.toLowerCase();
+  if (/^1$|mon/.test(normalized)) return 1;
+  if (/^2$|tue/.test(normalized)) return 2;
+  if (/^3$|wed/.test(normalized)) return 3;
+  if (/^4$|thu/.test(normalized)) return 4;
+  if (/^5$|fri/.test(normalized)) return 5;
+  return 0;
+}
+
 export default function AdminTimetablePage() {
   const [effectiveFrom, setEffectiveFrom] = useState("");
   const [files, setFiles] = useState<SelectedFiles>({ programme: null, teacher: null, room: null });
@@ -29,6 +52,8 @@ export default function AdminTimetablePage() {
   const [saved, setSaved] = useState(false);
   const [detectedClasses, setDetectedClasses] = useState(0);
   const [history, setHistory] = useState<TimetableSet[]>([]);
+  const [structuredFileName, setStructuredFileName] = useState("");
+  const [structuredCount, setStructuredCount] = useState(0);
 
   useEffect(() => {
     const session = getLocalSession();
@@ -38,6 +63,83 @@ export default function AdminTimetablePage() {
 
   async function refreshHistory() {
     setHistory(await db.timetableSets.orderBy("createdAt").reverse().toArray());
+  }
+
+  function downloadTemplate() {
+    const workbook = XLSX.utils.book_new();
+    const example = [{
+      Day: "Monday", Slot: "10:30-11:30", "Subject Code": "DSA", "Subject Name": "Data Structures", "Teacher Code": "MriaFhm", "Teacher Name": "Mriam Fahim", Department: "Computing", Programme: "FA26-BSCS-A", Section: "FA26-BSCS-A", Room: "B11", "Lecture Type": "Lecture",
+    }];
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(example, { header: structuredColumns }), "Timetable");
+    XLSX.writeFile(workbook, "rius-timetable-template.xlsx");
+  }
+
+  async function importStructuredFile(file: File) {
+    if (!effectiveFrom) {
+      alert("Choose an effective-from date first.");
+      return;
+    }
+
+    setBusy(true);
+    setStructuredFileName(file.name);
+    try {
+      const workbook = XLSX.read(await file.arrayBuffer(), { type: "array" });
+      const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(firstSheet, { defval: "" });
+
+      const classes: TimetableClass[] = rows.flatMap((row) => {
+        const day = dayNumber(structuredValue(row, ["Day"]));
+        const slot = structuredValue(row, ["Slot", "Time Slot", "Class Time"]);
+        const section = structuredValue(row, ["Section"]);
+        if (!day || !slot || !section) return [];
+
+        return [{
+          id: crypto.randomUUID(),
+          effectiveFrom,
+          dayOfWeek: day,
+          slot,
+          subjectCode: structuredValue(row, ["Subject Code", "Course Code"]),
+          subjectName: structuredValue(row, ["Subject Name", "Course Title", "Subject"]),
+          teacherCode: structuredValue(row, ["Teacher Code", "Resource Person"]),
+          teacherName: structuredValue(row, ["Teacher Name"]),
+          department: structuredValue(row, ["Department", "Dept."]) || "Computing",
+          programme: structuredValue(row, ["Programme"]) || section,
+          section,
+          room: structuredValue(row, ["Room"]),
+          lectureType: /^lab/i.test(structuredValue(row, ["Lecture Type", "Type"])) ? "Lab" : "Lecture",
+          sourcePage: 0,
+          confidence: structuredValue(row, ["Room"]) ? "high" : "review",
+        }];
+      });
+
+      await db.timetableClasses.where("effectiveFrom").equals(effectiveFrom).delete();
+      await db.timetableClasses.bulkPut(classes);
+
+      const setId = crypto.randomUUID();
+      const now = new Date().toISOString();
+      const set: TimetableSet = {
+        id: setId,
+        effectiveFrom,
+        programmeFile: file.name,
+        teacherFile: "Structured import",
+        roomFile: "Structured import",
+        programmePages: 1,
+        teacherPages: 0,
+        roomPages: 0,
+        createdAt: now,
+        status: "ready",
+        detectedClasses: classes.length,
+      };
+      await queueTimetableSet(set);
+      await refreshHistory();
+      setStructuredCount(classes.length);
+      setDetectedClasses(classes.length);
+      setSaved(true);
+    } catch (error) {
+      alert(error instanceof Error ? error.message : "Could not import the structured timetable.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function inspectFile(key: PerspectiveKey, file: File | undefined) {
@@ -166,6 +268,26 @@ export default function AdminTimetablePage() {
             <strong>Three perspectives, one timetable set</strong>
           </div>
         </div>
+
+        <section className="structured-import">
+          <div className="structured-heading">
+            <div className="file-icon"><FileSpreadsheet size={20} /></div>
+            <div>
+              <p className="eyebrow">Reliable alternative</p>
+              <h2>Import a structured timetable</h2>
+              <p>Use an Excel or CSV export instead of PDF text detection.</p>
+            </div>
+          </div>
+          <div className="structured-actions">
+            <button type="button" onClick={downloadTemplate}><Download size={17} /> Download template</button>
+            <label className="structured-upload">
+              <Upload size={17} />
+              <span>{structuredFileName || "Choose Excel or CSV"}</span>
+              <input type="file" accept=".xlsx,.xls,.csv" onChange={(event) => event.target.files?.[0] && importStructuredFile(event.target.files[0])} />
+            </label>
+          </div>
+          {structuredCount > 0 && <p className="structured-count"><Check size={16} /> {structuredCount} timetable rows imported</p>}
+        </section>
 
         <div className="perspective-grid">
           {perspectives.map((item) => (
