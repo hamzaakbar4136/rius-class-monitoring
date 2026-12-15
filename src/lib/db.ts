@@ -1,6 +1,17 @@
 import Dexie, { type EntityTable } from "dexie";
 
 export type SyncState = "pending" | "synced" | "conflict";
+export type AppRole = "admin" | "monitor";
+
+export type AppUser = {
+  id: string;
+  name: string;
+  email: string;
+  passwordHash: string;
+  role: AppRole;
+  active: boolean;
+  createdAt: string;
+};
 
 export type SyncOutboxItem = {
   id: string;
@@ -111,6 +122,7 @@ const db = new Dexie("rius-monitor") as Dexie & {
   timetableSets: EntityTable<TimetableSet, "id">;
   syncOutbox: EntityTable<SyncOutboxItem, "id">;
   excelRows: EntityTable<ExcelRow, "id">;
+  appUsers: EntityTable<AppUser, "id">;
 };
 
 db.version(1).stores({
@@ -155,6 +167,16 @@ db.version(6).stores({
   timetableSets: "id, effectiveFrom, status, createdAt, syncState",
   syncOutbox: "id, entity, entityId, createdAt, attempts",
   excelRows: "id, date, resourcePerson, status, makeupStatus, sourceSheet",
+});
+
+db.version(7).stores({
+  timetableImports: "id, effectiveFrom, perspective, status, createdAt",
+  extractedBoxes: "id, importId, page, corrected",
+  classRecords: "id, date, slot, teacherCode, room, status, makeupStatus, makeupDate, syncState",
+  timetableSets: "id, effectiveFrom, status, createdAt, syncState",
+  syncOutbox: "id, entity, entityId, createdAt, attempts",
+  excelRows: "id, date, resourcePerson, status, makeupStatus, sourceSheet",
+  appUsers: "id, &email, role, active, createdAt",
 });
 
 export { db };

@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import * as pdfjs from "pdfjs-dist";
 import { ArrowLeft, Check, FileText, Upload } from "lucide-react";
 import { db, type ExtractedBox, type TimetableImport, type TimetableSet } from "@/lib/db";
 import { queueTimetableSet } from "@/lib/sync";
+import { getLocalSession, signOutLocal } from "@/lib/auth";
 
 pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.js";
 
@@ -25,6 +26,11 @@ export default function AdminTimetablePage() {
   const [previewText, setPreviewText] = useState<Record<PerspectiveKey, string[]>>({ programme: [], teacher: [], room: [] });
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    const session = getLocalSession();
+    if (session?.role !== "admin") window.location.replace(session ? "/monitor" : "/login");
+  }, []);
 
   async function inspectFile(key: PerspectiveKey, file: File | undefined) {
     if (!file) {
@@ -126,7 +132,10 @@ export default function AdminTimetablePage() {
           <p className="eyebrow">Admin timetable</p>
           <h1>Import timetable set</h1>
         </div>
-        <span className="admin-status">Offline draft</span>
+        <div className="admin-nav-actions">
+          <a href="/admin/users">Users</a>
+          <button type="button" onClick={() => { signOutLocal(); window.location.replace("/login"); }}>Sign out</button>
+        </div>
       </header>
 
       <section className="admin-content">

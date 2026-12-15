@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
 import { ArrowLeft, Download, FileSpreadsheet, Upload } from "lucide-react";
 import { db, type ExcelRow } from "@/lib/db";
+import { getLocalSession, signOutLocal } from "@/lib/auth";
 
 const columns = [
   "S#", "Date", "Dept.", "Course Title", "Programme", "Section",
@@ -26,6 +27,11 @@ export default function ExcelPage() {
   const [message, setMessage] = useState("");
 
   useEffect(() => {
+    const session = getLocalSession();
+    if (session?.role !== "admin") {
+      window.location.replace(session ? "/monitor" : "/login");
+      return;
+    }
     void db.excelRows.toArray().then(setRows);
   }, []);
 

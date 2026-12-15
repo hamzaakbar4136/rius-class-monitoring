@@ -1,15 +1,21 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as pdfjs from "pdfjs-dist";
 import { Check, FileText, Upload } from "lucide-react";
 import { db, type ExtractedBox, type TimetableImport } from "@/lib/db";
+import { getLocalSession } from "@/lib/auth";
 
 pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.js";
 
 type Perspective = TimetableImport["perspective"];
 
 export default function Home() {
+  useEffect(() => {
+    const session = getLocalSession();
+    window.location.replace(session?.role === "admin" ? "/admin/timetable" : session?.role === "monitor" ? "/monitor" : "/login");
+  }, []);
+
   const [perspective, setPerspective] = useState<Perspective>("Programme");
   const [effectiveFrom, setEffectiveFrom] = useState("");
   const [fileName, setFileName] = useState("");

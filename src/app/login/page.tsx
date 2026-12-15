@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { LogIn } from "lucide-react";
-import { getSupabase } from "@/lib/supabase";
+import { ensureDefaultUsers, signInLocal } from "@/lib/auth";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
@@ -11,27 +11,19 @@ export default function LoginPage() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    const supabase = getSupabase();
-    if (!supabase) {
-      setMessage("Supabase is not configured. You can continue in offline mode.");
-    }
+    void ensureDefaultUsers();
   }, []);
 
   async function signIn(event: React.FormEvent) {
     event.preventDefault();
-    const supabase = getSupabase();
-    if (!supabase) {
-      setMessage("Supabase is not configured.");
-      return;
-    }
     setBusy(true);
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    const user = await signInLocal(email, password);
     setBusy(false);
-    if (error) {
-      setMessage(error.message);
+    if (!user) {
+      setMessage("Invalid email or password, or this account is inactive.");
       return;
     }
-    window.location.href = "/monitor";
+    window.location.href = user.role === "admin" ? "/admin/timetable" : "/monitor";
   }
 
   return (
@@ -49,7 +41,11 @@ export default function LoginPage() {
         </label>
         <button type="submit" disabled={busy}><LogIn size={18} /> {busy ? "Signing in" : "Sign in"}</button>
         {message && <p className="login-message">{message}</p>}
-        <a href="/monitor">Continue offline</a>
+        <div className="login-demo">
+          <strong>Initial accounts</strong>
+          <span>Admin: admin@rius.local / Admin@123</span>
+          <span>Monitoring: monitor@rius.local / Monitor@123</span>
+        </div>
       </form>
     </main>
   );

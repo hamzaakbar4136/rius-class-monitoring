@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, CalendarPlus, DoorOpen } from "lucide-react";
 import { db, type ClassRecord, type MakeupStatus } from "@/lib/db";
 import { queueClassRecord } from "@/lib/sync";
+import { getLocalSession } from "@/lib/auth";
 
 const slots = ["8:30-9:30", "9:30-10:30", "10:30-11:30", "11:30-12:30", "12:30-13:30", "14:00-15:00", "15:00-16:00"];
 
@@ -23,6 +24,11 @@ export default function MakeupsPage() {
   const [roomCatalogue, setRoomCatalogue] = useState("G06, B11, F-205, F-204, G05, G07, B12, B13");
 
   useEffect(() => {
+    const session = getLocalSession();
+    if (session?.role !== "admin") {
+      window.location.replace(session ? "/monitor" : "/login");
+      return;
+    }
     void db.classRecords.toArray().then(setRecords);
   }, []);
 

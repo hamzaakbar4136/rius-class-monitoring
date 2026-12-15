@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Check, Clock3, Copy, RotateCcw, Search } from "lucide-react";
 import { db, type ClassRecord, type MonitoringStatus } from "@/lib/db";
 import { getSyncSummary, queueClassRecord, syncNow } from "@/lib/sync";
+import { getLocalSession, signOutLocal } from "@/lib/auth";
 
 const slots = ["8:30-9:30", "9:30-10:30", "10:30-11:30", "11:30-12:30", "12:30-13:30", "14:00-15:00", "15:00-16:00"];
 
@@ -49,6 +50,11 @@ export default function MonitorPage() {
   const [pendingSync, setPendingSync] = useState(0);
 
   useEffect(() => {
+    const session = getLocalSession();
+    if (!session) {
+      window.location.replace("/login");
+      return;
+    }
     void loadRecords();
     void refreshSync();
   }, [date]);
@@ -69,7 +75,7 @@ export default function MonitorPage() {
       ...item,
       id: crypto.randomUUID(),
       date,
-      status: "Unchecked" as MonitoringStatus,
+      status: "Present" as MonitoringStatus,
       reason: "",
       remarks: "",
       lateTime: "",
@@ -88,6 +94,12 @@ export default function MonitorPage() {
     await queueClassRecord(updated);
     await refreshSync();
     setRecords((items) => items.map((item) => item.id === id ? updated : item));
+  }
+
+  async function markAllPresent() {
+    for (const record of visibleRecords) {
+      await updateRecord(record.id, { status: "Present", reason: "", lateTime: "" });
+    }
   }
 
   async function runSync() {
@@ -118,6 +130,7 @@ export default function MonitorPage() {
   }, [records, slot, search]);
 
   const pendingCount = visibleRecords.filter((record) => record.status === "Unchecked").length;
+  const session = getLocalSession();
 
   return (
     <main className="monitor-page">
@@ -128,11 +141,13 @@ export default function MonitorPage() {
           <h1>{displayDate(date)}</h1>
         </div>
         <div className="sync-actions">
-          <a className="sync-now excel-inline" href="/excel">Excel</a>
-          <a className="sync-now excel-inline" href="/makeups">Makeups</a>
+          {session?.role === "admin" && <a className="sync-now excel-inline" href="/excel">Excel</a>}
+          {session?.role === "admin" && <a className="sync-now excel-inline" href="/makeups">Makeups</a>}
           <button className="sync-now" onClick={runSync}>Sync now</button>
           <span className={pendingSync ? "sync-pending" : "sync-clear"}>{pendingSync ? `${pendingSync} pending` : "Local / synced"}</span>
           <button className="undo-button" onClick={undo} disabled={!lastRecord}><RotateCcw size={17} /> Undo</button>
+          <button className="sync-now" onClick={markAllPresent}>All Present</button>
+          <button className="sync-now" onClick={() => { signOutLocal(); window.location.replace("/login"); }}>Sign out</button>
         </div>
       </header>
 
