@@ -7,6 +7,6 @@ select
   'admin',
   true
 from auth.users
-where lower(email) = lower('REPLACE_WITH_ADMIN_EMAIL')
+where lower(email) = lower('hamzaakbar4136@gmail.com')
 on conflict (id) do update
 set role = 'admin', active = true;
