@@ -1,0 +1,176 @@
+import { getSupabase } from "./supabase";
+
+export type MakeupRequestStatus = "pending" | "approved" | "rejected";
+
+export type MakeupRequest = {
+  id: string;
+  teacherUserId: string;
+  teacherName: string;
+  teacherCode: string;
+  subjectName: string;
+  section: string;
+  originalClassDate: string;
+  requestedDate: string;
+  requestedSlot: string;
+  preferredRoom: string | null;
+  approvedRoom: string | null;
+  reason: string;
+  status: MakeupRequestStatus;
+  adminNote: string;
+  reviewedBy: string | null;
+  createdAt: string;
+  reviewedAt: string | null;
+};
+
+type CloudMakeupRequest = {
+  id: string;
+  teacher_user_id: string;
+  teacher_name: string;
+  teacher_code: string;
+  subject_name: string;
+  section: string;
+  original_class_date: string;
+  requested_date: string;
+  requested_slot: string;
+  preferred_room: string | null;
+  approved_room: string | null;
+  reason: string;
+  status: MakeupRequestStatus;
+  admin_note: string;
+  reviewed_by: string | null;
+  created_at: string;
+  reviewed_at: string | null;
+};
+
+function requireSupabase() {
+  const supabase = getSupabase();
+  if (!supabase) throw new Error("Supabase is not configured for this deployment.");
+  return supabase;
+}
+
+function fromCloud(row: CloudMakeupRequest): MakeupRequest {
+  return {
+    id: row.id,
+    teacherUserId: row.teacher_user_id,
+    teacherName: row.teacher_name,
+    teacherCode: row.teacher_code,
+    subjectName: row.subject_name,
+    section: row.section,
+    originalClassDate: row.original_class_date,
+    requestedDate: row.requested_date,
+    requestedSlot: row.requested_slot,
+    preferredRoom: row.preferred_room,
+    approvedRoom: row.approved_room,
+    reason: row.reason,
+    status: row.status,
+    adminNote: row.admin_note,
+    reviewedBy: row.reviewed_by,
+    createdAt: row.created_at,
+    reviewedAt: row.reviewed_at,
+  };
+}
+
+export async function fetchMakeupRequests() {
+  const { data, error } = await requireSupabase()
+    .from("makeup_requests")
+    .select("*")
+    .order("created_at", { ascending: false });
+  if (error) throw error;
+  return ((data || []) as CloudMakeupRequest[]).map(fromCloud);
+}
+
+export async function submitMakeupRequest(request: {
+  subjectName: string;
+  section: string;
+  originalClassDate: string;
+  requestedDate: string;
+  requestedSlot: string;
+  preferredRoom: string;
+  reason: string;
+}) {
+  const { data, error } = await requireSupabase()
+    .from("makeup_requests")
+    .insert({
+      subject_name: request.subjectName.trim(),
+      section: request.section.trim(),
+      original_class_date: request.originalClassDate,
+      requested_date: request.requestedDate,
+      requested_slot: request.requestedSlot,
+      preferred_room: request.preferredRoom,
+      reason: request.reason.trim(),
+    })
+    .select("*")
+    .single();
+  if (error) throw error;
+  return fromCloud(data as CloudMakeupRequest);
+}
+
+export async function reviewMakeupRequest(
+  id: string,
+  reviewerId: string,
+  decision: "approved" | "rejected",
+  approvedRoom: string | null,
+  adminNote: string,
+) {
+  const supabase = requireSupabase();
+  const { data, error } = await supabase
+    .from("makeup_requests")
+    .update({
+      status: decision,
+      approved_room: decision === "approved" ? approvedRoom : null,
+      admin_note: adminNote.trim(),
+      reviewed_by: reviewerId,
+      reviewed_at: new Date().toISOString(),
+    })
+    .eq("id", id)
+    .eq("status", "pending")
+    .select("*")
+    .single();
+  if (error) throw error;
+  return fromCloud(data as CloudMakeupRequest);
+}
+
+function normalizeSlot(value: string) {
+  return value.trim().toLowerCase().replace(/\s*(?:to|-)\s*/g, "-");
+}
+
+export async function getAvailableRooms(date: string, slot: string) {
+  const supabase = requireSupabase();
+  const weekday = new Date(`${date}T12:00:00`).getDay();
+  const { data: timetableSet, error: setError } = await supabase
+    .from("timetable_sets")
+    .select("effective_from")
+    .eq("status", "ready")
+    .lte("effective_from", date)
+    .order("effective_from", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (setError) throw setError;
+  if (!timetableSet) throw new Error("No published timetable is available for this date.");
+
+  const { data: scheduled, error: scheduleError } = await supabase
+    .from("timetable_classes")
+    .select("effective_from, day_of_week, slot, room")
+    .eq("effective_from", timetableSet.effective_from);
+  if (scheduleError) throw scheduleError;
+
+  const schedule = (scheduled || []) as Array<{ effective_from: string; day_of_week: number; slot: string; room: string }>;
+  const rooms = new Set(schedule.map((item) => item.room.trim()).filter(Boolean));
+  if (rooms.size === 0) throw new Error("No room catalogue is available for this timetable date.");
+  const occupiedByClasses = new Set(
+    schedule
+      .filter((item) => item.day_of_week === weekday && normalizeSlot(item.slot) === normalizeSlot(slot))
+      .map((item) => item.room.trim().toLowerCase())
+      .filter(Boolean),
+  );
+
+  const { data: approved, error: approvedError } = await supabase.rpc("approved_makeup_rooms", {
+    p_date: date,
+    p_slot: slot,
+  });
+  if (approvedError) throw approvedError;
+  const occupied = new Set(((approved || []) as Array<{ room: string }>).map((item) => item.room.trim().toLowerCase()));
+  return Array.from(rooms).filter((room) =>
+    !occupiedByClasses.has(room.toLowerCase()) && !occupied.has(room.toLowerCase()),
+  ).sort();
+}

@@ -1,17 +1,7 @@
 import Dexie, { type EntityTable } from "dexie";
 
 export type SyncState = "pending" | "synced" | "conflict";
-export type AppRole = "admin" | "monitor";
-
-export type AppUser = {
-  id: string;
-  name: string;
-  email: string;
-  passwordHash: string;
-  role: AppRole;
-  active: boolean;
-  createdAt: string;
-};
+export type AppRole = "admin" | "monitor" | "teacher";
 
 export type SyncOutboxItem = {
   id: string;
@@ -121,6 +111,13 @@ export type ExcelRow = {
   flags: string[];
 };
 
+export type CommitteeWorkbook = {
+  id: string;
+  fileName: string;
+  data: ArrayBuffer;
+  updatedAt: string;
+};
+
 export type ExtractedBox = {
   id: string;
   importId: string;
@@ -140,8 +137,8 @@ const db = new Dexie("rius-monitor") as Dexie & {
   timetableSets: EntityTable<TimetableSet, "id">;
   syncOutbox: EntityTable<SyncOutboxItem, "id">;
   excelRows: EntityTable<ExcelRow, "id">;
-  appUsers: EntityTable<AppUser, "id">;
   timetableClasses: EntityTable<TimetableClass, "id">;
+  committeeWorkbooks: EntityTable<CommitteeWorkbook, "id">;
 };
 
 db.version(1).stores({
@@ -207,6 +204,29 @@ db.version(8).stores({
   excelRows: "id, date, resourcePerson, status, makeupStatus, sourceSheet",
   appUsers: "id, &email, role, active, createdAt",
   timetableClasses: "id, effectiveFrom, dayOfWeek, slot, teacherCode, room, confidence",
+});
+
+db.version(9).stores({
+  timetableImports: "id, effectiveFrom, perspective, status, createdAt",
+  extractedBoxes: "id, importId, page, corrected",
+  classRecords: "id, date, slot, teacherCode, room, status, makeupStatus, makeupDate, syncState",
+  timetableSets: "id, effectiveFrom, status, createdAt, syncState",
+  syncOutbox: "id, entity, entityId, createdAt, attempts",
+  excelRows: "id, date, resourcePerson, status, makeupStatus, sourceSheet",
+  appUsers: "id, &email, role, active, createdAt",
+  timetableClasses: "id, effectiveFrom, dayOfWeek, slot, teacherCode, room, confidence",
+  committeeWorkbooks: "id, updatedAt",
+});
+
+db.version(10).stores({
+  timetableImports: "id, effectiveFrom, perspective, status, createdAt",
+  extractedBoxes: "id, importId, page, corrected",
+  classRecords: "id, date, slot, teacherCode, room, status, makeupStatus, makeupDate, syncState",
+  timetableSets: "id, effectiveFrom, status, createdAt, syncState",
+  syncOutbox: "id, entity, entityId, createdAt, attempts",
+  excelRows: "id, date, resourcePerson, status, makeupStatus, sourceSheet",
+  timetableClasses: "id, effectiveFrom, dayOfWeek, slot, teacherCode, room, confidence",
+  committeeWorkbooks: "id, updatedAt",
 });
 
 export { db };

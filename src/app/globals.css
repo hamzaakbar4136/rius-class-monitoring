@@ -167,11 +167,13 @@ main { min-height: 100vh; }
 .excel-header h1 { margin: 2px 0 0; font-size: 20px; }
 .excel-back { width: 42px; height: 42px; display: grid; place-items: center; color: var(--ink); border: 1px solid var(--line); border-radius: 6px; }
 .excel-export { height: 42px; display: flex; align-items: center; gap: 7px; border: 0; border-radius: 6px; background: var(--green); color: white; padding: 0 12px; }
+.excel-header-actions { display: flex; gap: 8px; }
 .excel-actions { display: grid; grid-template-columns: 180px repeat(4, minmax(120px, 1fr)); gap: 8px; padding: 12px 24px; background: white; border-bottom: 1px solid var(--line); }
 .excel-actions label { display: grid; gap: 5px; color: var(--muted); font-size: 12px; }
 .excel-actions input, .excel-actions select { height: 40px; border: 1px solid var(--line); border-radius: 6px; background: white; padding: 0 8px; }
 .excel-upload { position: relative; height: 40px; margin-top: 17px; display: flex !important; align-items: center; justify-content: center; gap: 7px; border: 1px dashed #9daf9f; border-radius: 6px; color: var(--green) !important; cursor: pointer; }
 .excel-upload input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.committee-workbook-status { grid-column: 1 / -1; display: flex; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 12px; }
 .excel-message { max-width: 1040px; margin: 10px auto 0; color: var(--green); font-size: 12px; }
 .excel-list { max-width: 1040px; margin: 0 auto; padding: 10px 24px 30px; }
 .excel-summary { height: 38px; display: flex; align-items: center; justify-content: space-between; color: var(--muted); }
@@ -189,8 +191,11 @@ main { min-height: 100vh; }
 @media (max-width: 520px) {
   .excel-header { height: 68px; grid-template-columns: 38px 1fr auto; padding: 0 10px; }
   .excel-back { width: 38px; height: 38px; }
+  .excel-header-actions { gap: 5px; }
+  .excel-header-actions .excel-export { padding: 0 7px; font-size: 11px; }
   .excel-actions { grid-template-columns: 1fr; }
   .excel-upload { grid-column: auto; }
+  .committee-workbook-status { flex-direction: column; }
   .excel-list { padding: 8px 10px 24px; }
   .excel-row { grid-template-columns: 1fr; }
   .excel-row > div:nth-child(2) { align-items: flex-start; }

@@ -1,14 +1,16 @@
-"use client";
+﻿"use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import * as pdfjs from "pdfjs-dist";
 import * as XLSX from "xlsx";
-import { ArrowLeft, Check, Download, FileSpreadsheet, FileText, Upload } from "lucide-react";
+import { Check, Download, FileSpreadsheet, FileText, Upload } from "lucide-react";
 import { db, type ExtractedBox, type TimetableImport, type TimetableSet } from "@/lib/db";
-import { queueTimetableSet } from "@/lib/sync";
-import { getLocalSession, signOutLocal } from "@/lib/auth";
-import { parseProgrammePdf } from "@/lib/timetable";
+import { queueTimetableSet, syncNow } from "@/lib/sync";
+import { getAppSession, homePathForRole, signOut } from "@/lib/auth";
+import { verifyClasses } from "@/lib/timetable-page";
+import { parseTimetablePdf } from "@/lib/timetable";
 import type { TimetableClass } from "@/lib/db";
+import { uploadTimetableClasses } from "@/lib/cloud";
 
 pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.js";
 
@@ -51,14 +53,25 @@ export default function AdminTimetablePage() {
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [detectedClasses, setDetectedClasses] = useState(0);
+  const [parsed, setParsed] = useState<Partial<Record<PerspectiveKey, TimetableClass[]>>>({});
+  const previewClasses = useMemo(() => parsed.programme && verifyClasses(parsed.programme, parsed.teacher, parsed.room), [parsed]);
   const [history, setHistory] = useState<TimetableSet[]>([]);
   const [structuredFileName, setStructuredFileName] = useState("");
   const [structuredCount, setStructuredCount] = useState(0);
 
   useEffect(() => {
-    const session = getLocalSession();
-    if (session?.role !== "admin") window.location.replace(session ? "/monitor" : "/login");
-    void refreshHistory();
+    void (async () => {
+      try {
+        const session = await getAppSession();
+        if (session?.role !== "admin") {
+          window.location.replace(session ? homePathForRole(session.role) : "/login");
+          return;
+        }
+        await refreshHistory();
+      } catch (error) {
+        alert(error instanceof Error ? error.message : "Could not load the admin page.");
+      }
+    })();
   }, []);
 
   async function refreshHistory() {
@@ -112,6 +125,7 @@ export default function AdminTimetablePage() {
         }];
       });
 
+      await uploadTimetableClasses(classes);
       await db.timetableClasses.where("effectiveFrom").equals(effectiveFrom).delete();
       await db.timetableClasses.bulkPut(classes);
 
@@ -131,6 +145,11 @@ export default function AdminTimetablePage() {
         detectedClasses: classes.length,
       };
       await queueTimetableSet(set);
+      await syncNow();
+      const pendingMetadata = await db.syncOutbox.get(`timetableSet:${setId}`);
+      if (pendingMetadata) {
+        throw new Error(`Timetable classes were uploaded, but timetable metadata could not be synced: ${pendingMetadata.error || "Try syncing again."}`);
+      }
       await refreshHistory();
       setStructuredCount(classes.length);
       setDetectedClasses(classes.length);
@@ -143,6 +162,8 @@ export default function AdminTimetablePage() {
   }
 
   async function inspectFile(key: PerspectiveKey, file: File | undefined) {
+    setParsed(current => ({ ...current, [key]: undefined }));
+    setFiles(current => ({ ...current, [key]: null }));
     if (!file) {
       setFiles((current) => ({ ...current, [key]: null }));
       setPageCounts((current) => ({ ...current, [key]: 0 }));
@@ -155,10 +176,13 @@ export default function AdminTimetablePage() {
     setSaved(false);
     try {
       const document = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
-      setFiles((current) => ({ ...current, [key]: file }));
       setPageCounts((current) => ({ ...current, [key]: document.numPages }));
       const page = await document.getPage(1);
       const content = await page.getTextContent();
+      await document.destroy();
+      const records = await parseTimetablePdf(file, key);
+      setParsed(current => ({ ...current, [key]: records }));
+      setFiles((current) => ({ ...current, [key]: file }));
       setPreviewText((current) => ({
         ...current,
         [key]: content.items.filter((item) => "str" in item).map((item) => item.str).filter(Boolean).slice(0, 40),
@@ -176,6 +200,7 @@ export default function AdminTimetablePage() {
       return;
     }
 
+    if (!previewClasses?.length) return;
     const missing = perspectives.find((item) => !files[item.key]);
     if (missing) {
       alert(`Add the ${missing.label}.`);
@@ -183,62 +208,73 @@ export default function AdminTimetablePage() {
     }
 
     setBusy(true);
-    const setId = crypto.randomUUID();
-    const now = new Date().toISOString();
+    try {
+      const setId = crypto.randomUUID();
+      const now = new Date().toISOString();
 
-    const set: TimetableSet = {
-      id: setId,
-      effectiveFrom,
-      programmeFile: files.programme!.name,
-      teacherFile: files.teacher!.name,
-      roomFile: files.room!.name,
-      programmePages: pageCounts.programme,
-      teacherPages: pageCounts.teacher,
-      roomPages: pageCounts.room,
-      createdAt: now,
-      status: "draft",
-    };
+      const set: TimetableSet = {
+        id: setId,
+        effectiveFrom,
+        programmeFile: files.programme!.name,
+        teacherFile: files.teacher!.name,
+        roomFile: files.room!.name,
+        programmePages: pageCounts.programme,
+        teacherPages: pageCounts.teacher,
+        roomPages: pageCounts.room,
+        createdAt: now,
+        status: "draft",
+      };
 
-    await queueTimetableSet(set);
+      await queueTimetableSet(set);
 
-    const importRows: TimetableImport[] = perspectives.map((item) => ({
-      id: `${setId}-${item.key}`,
-      effectiveFrom,
-      perspective: item.key === "programme" ? "Programme" : item.key === "teacher" ? "Teacher" : "Room",
-      fileName: files[item.key]!.name,
-      pageCount: pageCounts[item.key],
-      createdAt: now,
-      status: "draft" as const,
-    }));
+      const importRows: TimetableImport[] = perspectives.map((item) => ({
+        id: `${setId}-${item.key}`,
+        effectiveFrom,
+        perspective: item.key === "programme" ? "Programme" : item.key === "teacher" ? "Teacher" : "Room",
+        fileName: files[item.key]!.name,
+        pageCount: pageCounts[item.key],
+        createdAt: now,
+        status: "draft" as const,
+      }));
 
-    await db.timetableImports.bulkPut(importRows);
+      await db.timetableImports.bulkPut(importRows);
 
-    const boxRows: ExtractedBox[] = perspectives.flatMap((item) =>
-      previewText[item.key].map((text, index) => ({
-        id: `${setId}-${item.key}-${index}`,
-        importId: setId,
-        page: 1,
-        text,
-        x: 0,
-        y: 0,
-        width: 0,
-        height: 0,
-        corrected: false,
-      }))
-    );
+      const boxRows: ExtractedBox[] = perspectives.flatMap((item) =>
+        previewText[item.key].map((text, index) => ({
+          id: `${setId}-${item.key}-${index}`,
+          importId: setId,
+          page: 1,
+          text,
+          x: 0,
+          y: 0,
+          width: 0,
+          height: 0,
+          corrected: false,
+        }))
+      );
 
-    await db.extractedBoxes.bulkPut(boxRows);
+      await db.extractedBoxes.bulkPut(boxRows);
 
-    const importedClasses = await parseProgrammePdf(files.programme!, effectiveFrom);
-    await db.timetableClasses.where("effectiveFrom").equals(effectiveFrom).delete();
-    await db.timetableClasses.bulkPut(importedClasses);
+      const importedClasses = previewClasses.map(item => ({ ...item, effectiveFrom, id: crypto.randomUUID() }));
+      await uploadTimetableClasses(importedClasses);
+      await db.timetableClasses.where("effectiveFrom").equals(effectiveFrom).delete();
+      await db.timetableClasses.bulkPut(importedClasses);
 
-    const readySet: TimetableSet = { ...set, status: "ready", detectedClasses: importedClasses.length };
-    await db.timetableSets.put(readySet);
-    setDetectedClasses(importedClasses.length);
-    await refreshHistory();
-    setSaved(true);
-    setBusy(false);
+      const readySet: TimetableSet = { ...set, status: "ready", detectedClasses: importedClasses.length };
+      await queueTimetableSet(readySet);
+      await syncNow();
+      const pendingMetadata = await db.syncOutbox.get(`timetableSet:${setId}`);
+      if (pendingMetadata) {
+        throw new Error(`Timetable classes were uploaded, but timetable metadata could not be synced: ${pendingMetadata.error || "Try syncing again."}`);
+      }
+      setDetectedClasses(importedClasses.length);
+      await refreshHistory();
+      setSaved(true);
+    } catch (error) {
+      alert(error instanceof Error ? error.message : "Could not publish the timetable.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   const complete = perspectives.every((item) => Boolean(files[item.key])) && Boolean(effectiveFrom);
@@ -246,14 +282,15 @@ export default function AdminTimetablePage() {
   return (
     <main className="admin-page">
       <header className="admin-header">
-        <a className="admin-back" href="/" aria-label="Back to timetable import"><ArrowLeft size={20} /></a>
         <div>
           <p className="eyebrow">Admin timetable</p>
           <h1>Import timetable set</h1>
         </div>
         <div className="admin-nav-actions">
+          <a href="/excel">Excel export</a>
+          <a href="/makeups">Makeup approvals</a>
           <a href="/admin/users">Users</a>
-          <button type="button" onClick={() => { signOutLocal(); window.location.replace("/login"); }}>Sign out</button>
+          <button type="button" onClick={() => { void signOut().then(() => window.location.replace("/login")).catch((error: unknown) => alert(error instanceof Error ? error.message : "Could not sign out.")); }}>Sign out</button>
         </div>
       </header>
 
@@ -303,7 +340,7 @@ export default function AdminTimetablePage() {
               <label className="perspective-upload">
                 <Upload size={18} />
                 <span>{files[item.key]?.name || "Choose PDF"}</span>
-                <input type="file" accept="application/pdf" onChange={(event) => inspectFile(item.key, event.target.files?.[0])} />
+                <input disabled={busy} type="file" accept="application/pdf" onChange={(event) => inspectFile(item.key, event.target.files?.[0])} />
               </label>
 
               {pageCounts[item.key] > 0 && (
@@ -322,9 +359,25 @@ export default function AdminTimetablePage() {
 
         {saved && <p className="detected-count"><Check size={16} /> {detectedClasses} classes detected and saved</p>}
 
-        <button className="save-set-button" disabled={!complete || busy} onClick={saveCombinedSet}>
+        {previewClasses && <section className="import-history">
+          <h2>Programme PDF · {previewClasses.length} class slots</h2>
+          {!previewClasses.length ? <p role="alert">No classes detected. Check that the PDF contains selectable text or import an Excel or CSV timetable.</p> :
+            <div style={{ overflow: "auto", maxHeight: 350 }}>
+              <p>Check the rows before publishing. {previewClasses.filter(c => c.confidence === "review").length} need review.</p>
+              <table style={{ width: "100%", textAlign: "left", borderSpacing: 8 }}>
+                <thead><tr>{["Page", "Day", "Time", "Section", "Subject", "Teacher", "Room", "Check"].map(label => <th key={label}>{label}</th>)}</tr></thead>
+                <tbody>{previewClasses.map(c => <tr key={c.id}>
+                  <td>{c.sourcePage}</td><td>{["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][c.dayOfWeek]}</td>
+                  <td>{c.slot}</td><td>{c.section}</td><td>{[...new Set([c.subjectCode,c.subjectName])].join(" ")}</td>
+                  <td>{c.teacherCode || "—"} {c.teacherName}</td><td>{c.room || "—"}</td><td>{c.confidence === "review" ? "Review" : ""}</td>
+                </tr>)}</tbody>
+              </table>
+            </div>}
+        </section>}
+
+        <button className="save-set-button" disabled={!complete || busy || !previewClasses?.length} onClick={saveCombinedSet}>
           {saved ? <Check size={18} /> : null}
-          {saved ? "Timetable set saved locally" : busy ? "Processing PDFs" : "Save all three PDFs as one timetable set"}
+          {saved ? "Timetable published" : busy ? "Processing timetable" : "Save and publish all three PDFs"}
         </button>
 
         <section className="import-history">
@@ -352,3 +405,4 @@ export default function AdminTimetablePage() {
     </main>
   );
 }
+

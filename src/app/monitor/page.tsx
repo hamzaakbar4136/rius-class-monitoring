@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Check, Clock3, Copy, RotateCcw, Search } from "lucide-react";
+import { Check, Clock3, Copy, RotateCcw, Search } from "lucide-react";
 import { db, type ClassRecord, type MonitoringStatus } from "@/lib/db";
 import { getSyncSummary, queueClassRecord, syncNow } from "@/lib/sync";
-import { getLocalSession, signOutLocal } from "@/lib/auth";
+import { getAppSession, homePathForRole, signOut, type AppSession } from "@/lib/auth";
+import { fetchClassRecords, fetchTimetableClassesForDate, stableClassRecordId } from "@/lib/cloud";
 
 const slots = ["8:30-9:30", "9:30-10:30", "10:30-11:30", "11:30-12:30", "12:30-13:30", "14:00-15:00", "15:00-16:00"];
 
@@ -37,7 +38,15 @@ function shiftDate(dateString: string, offset: number) {
 }
 
 function reportFor(record: ClassRecord) {
-  return `*Class Monitoring Report:*\n*Date:* ${displayDate(record.date)}\n*Resource Person:* ${record.teacherCode}\n*Department:* ${record.department}\nSubject NAME : ${record.subjectCode}\nSECTION: ${record.section}\nPROGRAM: ${record.programme}\n*Room:* ${record.room}\n*Time Slot:* ${record.slot}\n*Lecture Type:* ${record.lectureType}\n*Reason:* ${record.status === "Present" ? "Present" : record.status === "Late" ? `Late${record.lateTime ? ` at ${record.lateTime}` : ""}` : record.reason || "Absent"}\n*Reported By:* ${record.reportedBy || "Hamza"}`;
+  const reason = record.status === "Present"
+    ? "Present"
+    : record.status === "Late"
+      ? `Late${record.lateTime ? ` at ${record.lateTime}` : ""}`
+      : record.status === "Absent"
+        ? record.reason || "Absent"
+        : "Not checked";
+
+  return `*Class Monitoring Report:*\n*Date:* ${displayDate(record.date)}\n*Resource Person:* ${record.teacherCode}\n*Department:* ${record.department}\nSubject NAME : ${record.subjectCode}\nSECTION: ${record.section}\nPROGRAM: ${record.programme}\n*Room:* ${record.room}\n*Time Slot:* ${record.slot}\n*Lecture Type:* ${record.lectureType}\n*Reason:* ${reason}\n*Reported By:* ${record.reportedBy}`;
 }
 
 export default function MonitorPage() {
@@ -48,15 +57,31 @@ export default function MonitorPage() {
   const [copiedId, setCopiedId] = useState("");
   const [lastRecord, setLastRecord] = useState<ClassRecord | null>(null);
   const [pendingSync, setPendingSync] = useState(0);
+  const [session, setSession] = useState<AppSession | null>(null);
+  const [errorMessage, setErrorMessage] = useState("");
 
   useEffect(() => {
-    const session = getLocalSession();
-    if (!session) {
-      window.location.replace("/login");
-      return;
-    }
-    void loadRecords();
-    void refreshSync();
+    let active = true;
+    void (async () => {
+      try {
+        const currentSession = await getAppSession();
+        if (!currentSession) {
+          window.location.replace("/login");
+          return;
+        }
+        if (currentSession.role !== "monitor") {
+          window.location.replace(homePathForRole(currentSession.role));
+          return;
+        }
+        if (!active) return;
+        setSession(currentSession);
+        await loadRecords(currentSession);
+        await refreshSync();
+      } catch (error) {
+        if (active) setErrorMessage(error instanceof Error ? error.message : "Could not load monitoring data.");
+      }
+    })();
+    return () => { active = false; };
   }, [date]);
 
   async function refreshSync() {
@@ -64,34 +89,31 @@ export default function MonitorPage() {
     setPendingSync(summary.pending);
   }
 
-  async function loadRecords() {
-    const weekday = new Date(`${date}T12:00:00`).getDay();
-    const allClasses = await db.timetableClasses.toArray();
-
-    const effectiveDates = allClasses
-      .map((item) => item.effectiveFrom)
-      .filter((effectiveFrom) => effectiveFrom <= date)
-      .sort()
-      .reverse();
-    const effectiveFrom = effectiveDates[0];
-
-    const timetableClasses = effectiveFrom
-      ? allClasses.filter((item) => item.effectiveFrom === effectiveFrom && item.dayOfWeek === weekday)
-      : [];
+  async function loadRecords(currentSession: AppSession, flushPending = true) {
+    if (flushPending) await syncNow();
+    const timetableClasses = await fetchTimetableClassesForDate(date);
 
     if (!timetableClasses.length) {
       setRecords([]);
       return;
     }
 
-    const stored = await db.classRecords.where("date").equals(date).toArray();
-    const recordsForDate = timetableClasses.map((item) => {
-      const key = `${item.slot}|${item.room}|${item.section}|${item.subjectCode}`;
-      const existing = stored.find((record) => `${record.slot}|${record.room}|${record.section}|${record.subjectCode}` === key);
-      if (existing) return existing;
+    const [remoteRecords, stored] = await Promise.all([
+      fetchClassRecords(date),
+      db.classRecords.where("date").equals(date).toArray(),
+    ]);
+    const classKey = (record: Pick<ClassRecord, "slot" | "room" | "section" | "subjectCode">) =>
+      `${record.slot}|${record.room}|${record.section}|${record.subjectCode}`;
+    const recordsForDate = await Promise.all(timetableClasses.map(async (item) => {
+      const key = classKey(item);
+      const remote = remoteRecords.find((record) => classKey(record) === key);
+      const local = stored.find((record) => classKey(record) === key);
+      if (local?.syncState === "pending" && (!remote || local.updatedAt > remote.updatedAt)) return local;
+      if (remote) return remote;
+      if (local) return local;
 
       return {
-        id: crypto.randomUUID(),
+        id: await stableClassRecordId(date, item),
         date,
         slot: item.slot,
         subjectName: item.subjectName,
@@ -107,10 +129,10 @@ export default function MonitorPage() {
         reason: "",
         remarks: "",
         lateTime: "",
-        reportedBy: "Hamza",
+        reportedBy: currentSession.name,
         updatedAt: new Date().toISOString(),
       };
-    });
+    }));
 
     await db.classRecords.bulkPut(recordsForDate);
     setRecords(recordsForDate);
@@ -135,6 +157,7 @@ export default function MonitorPage() {
   async function runSync() {
     await syncNow();
     await refreshSync();
+    if (session) await loadRecords(session, false);
   }
 
   async function undo() {
@@ -160,24 +183,19 @@ export default function MonitorPage() {
   }, [records, slot, search]);
 
   const pendingCount = visibleRecords.filter((record) => record.status === "Unchecked").length;
-  const session = getLocalSession();
-
   return (
     <main className="monitor-page">
       <header className="monitor-header">
-        <a className="icon-button" href="/" aria-label="Open timetable import"><ArrowLeft size={20} /></a>
         <div>
-          <p className="eyebrow">Daily monitoring</p>
+          <p className="eyebrow">Teacher monitoring</p>
           <h1>{displayDate(date)}</h1>
         </div>
         <div className="sync-actions">
-          {session?.role === "admin" && <a className="sync-now excel-inline" href="/excel">Excel</a>}
-          {session?.role === "admin" && <a className="sync-now excel-inline" href="/makeups">Makeups</a>}
           <button className="sync-now" onClick={runSync}>Sync now</button>
           <span className={pendingSync ? "sync-pending" : "sync-clear"}>{pendingSync ? `${pendingSync} pending` : "Local / synced"}</span>
           <button className="undo-button" onClick={undo} disabled={!lastRecord}><RotateCcw size={17} /> Undo</button>
-          <button className="sync-now" onClick={markAllPresent}>All Present</button>
-          <button className="sync-now" onClick={() => { signOutLocal(); window.location.replace("/login"); }}>Sign out</button>
+          <button className="sync-now" onClick={markAllPresent}>Mark visible present</button>
+          <button className="sync-now" onClick={() => { void signOut().then(() => window.location.replace("/login")).catch((error: unknown) => setErrorMessage(error instanceof Error ? error.message : "Could not sign out.")); }}>Sign out</button>
         </div>
       </header>
 
@@ -200,6 +218,7 @@ export default function MonitorPage() {
       </nav>
 
       <section className="class-list">
+        {errorMessage && <p className="excel-message">{errorMessage}</p>}
         <div className="list-summary">
           <span>{visibleRecords.length} classes</span>
           <span>{pendingCount} unchecked</span>

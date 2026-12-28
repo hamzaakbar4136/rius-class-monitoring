@@ -99,6 +99,10 @@ export async function syncNow() {
           reason: record.reason,
           remarks: record.remarks,
           late_time: record.lateTime,
+          makeup_date: record.makeupDate || null,
+          makeup_time: record.makeupTime || null,
+          makeup_room: record.makeupRoom || null,
+          makeup_status: record.makeupStatus || null,
           reported_by: record.reportedBy,
           updated_at: record.updatedAt,
         });

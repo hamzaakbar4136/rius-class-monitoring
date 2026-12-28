@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { LogIn } from "lucide-react";
-import { ensureDefaultUsers, signInLocal } from "@/lib/auth";
+import { getAppSession, homePathForRole, signIn } from "@/lib/auth";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
@@ -11,24 +11,34 @@ export default function LoginPage() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    void ensureDefaultUsers();
+    let active = true;
+    void getAppSession()
+      .then((session) => {
+        if (active && session) window.location.replace(homePathForRole(session.role));
+      })
+      .catch((error: unknown) => {
+        if (active) setMessage(error instanceof Error ? error.message : "Could not check the current session.");
+      });
+    return () => { active = false; };
   }, []);
 
-  async function signIn(event: React.FormEvent) {
+  async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
     setBusy(true);
-    const user = await signInLocal(email, password);
-    setBusy(false);
-    if (!user) {
-      setMessage("Invalid email or password, or this account is inactive.");
-      return;
+    setMessage("");
+    try {
+      const user = await signIn(email, password);
+      window.location.replace(homePathForRole(user.role));
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Sign-in failed.");
+    } finally {
+      setBusy(false);
     }
-    window.location.href = user.role === "admin" ? "/admin/timetable" : "/monitor";
   }
 
   return (
     <main className="login-page">
-      <form className="login-card" onSubmit={signIn}>
+      <form className="login-card" onSubmit={handleSubmit}>
         <p className="eyebrow">RIUS Class Monitor</p>
         <h1>Sign in</h1>
         <label>
@@ -42,9 +52,8 @@ export default function LoginPage() {
         <button type="submit" disabled={busy}><LogIn size={18} /> {busy ? "Signing in" : "Sign in"}</button>
         {message && <p className="login-message">{message}</p>}
         <div className="login-demo">
-          <strong>Initial accounts</strong>
-          <span>Admin: admin@rius.local / Admin@123</span>
-          <span>Monitoring: monitor@rius.local / Monitor@123</span>
+          <strong>Need an account?</strong>
+          <span>Contact the system administrator.</span>
         </div>
       </form>
     </main>
