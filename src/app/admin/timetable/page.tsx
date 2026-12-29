@@ -1,12 +1,14 @@
 ﻿"use client";
 
+import PageHeader from "@/app/PageHeader";
+
 import { useEffect, useMemo, useState } from "react";
 import * as pdfjs from "pdfjs-dist";
 import * as XLSX from "xlsx";
 import { Check, Download, FileSpreadsheet, FileText, Upload } from "lucide-react";
 import { db, type ExtractedBox, type TimetableImport, type TimetableSet } from "@/lib/db";
 import { queueTimetableSet, syncNow } from "@/lib/sync";
-import { getAppSession, homePathForRole, signOut } from "@/lib/auth";
+import { getAppSession, homePathForRole } from "@/lib/auth";
 import { verifyClasses } from "@/lib/timetable-page";
 import { parseTimetablePdf } from "@/lib/timetable";
 import type { TimetableClass } from "@/lib/db";
@@ -50,6 +52,7 @@ export default function AdminTimetablePage() {
   const [files, setFiles] = useState<SelectedFiles>({ programme: null, teacher: null, room: null });
   const [pageCounts, setPageCounts] = useState<Record<PerspectiveKey, number>>({ programme: 0, teacher: 0, room: 0 });
   const [previewText, setPreviewText] = useState<Record<PerspectiveKey, string[]>>({ programme: [], teacher: [], room: [] });
+  const [format, setFormat] = useState<"pdf" | "sheet">("pdf");
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [detectedClasses, setDetectedClasses] = useState(0);
@@ -94,6 +97,7 @@ export default function AdminTimetablePage() {
     }
 
     setBusy(true);
+    setStructuredCount(0);
     setStructuredFileName(file.name);
     try {
       const workbook = XLSX.read(await file.arrayBuffer(), { type: "array" });
@@ -152,8 +156,7 @@ export default function AdminTimetablePage() {
       }
       await refreshHistory();
       setStructuredCount(classes.length);
-      setDetectedClasses(classes.length);
-      setSaved(true);
+      setSaved(false);
     } catch (error) {
       alert(error instanceof Error ? error.message : "Could not import the structured timetable.");
     } finally {
@@ -267,6 +270,8 @@ export default function AdminTimetablePage() {
       if (pendingMetadata) {
         throw new Error(`Timetable classes were uploaded, but timetable metadata could not be synced: ${pendingMetadata.error || "Try syncing again."}`);
       }
+      setStructuredCount(0);
+      setStructuredFileName("");
       setDetectedClasses(importedClasses.length);
       await refreshHistory();
       setSaved(true);
@@ -281,51 +286,43 @@ export default function AdminTimetablePage() {
 
   return (
     <main className="admin-page">
-      <header className="admin-header">
-        <div>
-          <p className="eyebrow">Admin timetable</p>
-          <h1>Import timetable set</h1>
-        </div>
-        <div className="admin-nav-actions">
-          <a href="/excel">Excel export</a>
-          <a href="/makeups">Makeup approvals</a>
-          <a href="/admin/users">Users</a>
-          <button type="button" onClick={() => { void signOut().then(() => window.location.replace("/login")).catch((error: unknown) => alert(error instanceof Error ? error.message : "Could not sign out.")); }}>Sign out</button>
-        </div>
-      </header>
+      <PageHeader title="Import timetable" />
 
       <section className="admin-content">
+        {!effectiveFrom && <p className="date-tip">Choose the date this timetable takes effect.</p>}
         <div className="set-settings">
           <label>
             Effective from
-            <input type="date" value={effectiveFrom} onChange={(event) => { setEffectiveFrom(event.target.value); setSaved(false); }} />
+            <input disabled={busy} type="date" value={effectiveFrom} onChange={(event) => { setEffectiveFrom(event.target.value); setSaved(false); setStructuredCount(0); setStructuredFileName(""); }} />
           </label>
           <div>
-            <p className="eyebrow">Import version</p>
-            <strong>Three perspectives, one timetable set</strong>
+            <div className="format-picker" role="group" aria-label="Import format">
+              <button aria-pressed={format === "pdf"} onClick={() => setFormat("pdf")} disabled={busy}>Three PDFs</button>
+              <button aria-pressed={format === "sheet"} onClick={() => setFormat("sheet")} disabled={busy}>Excel or CSV</button>
+            </div>
           </div>
         </div>
 
-        <section className="structured-import">
+        {format === "sheet" ? <section className="structured-import">
           <div className="structured-heading">
             <div className="file-icon"><FileSpreadsheet size={20} /></div>
             <div>
-              <p className="eyebrow">Reliable alternative</p>
+              <p className="eyebrow">Spreadsheet</p>
               <h2>Import a structured timetable</h2>
-              <p>Use an Excel or CSV export instead of PDF text detection.</p>
+              <p>Choosing a file imports it immediately for the selected date.</p>
             </div>
           </div>
           <div className="structured-actions">
             <button type="button" onClick={downloadTemplate}><Download size={17} /> Download template</button>
             <label className="structured-upload">
               <Upload size={17} />
-              <span>{structuredFileName || "Choose Excel or CSV"}</span>
-              <input type="file" accept=".xlsx,.xls,.csv" onChange={(event) => event.target.files?.[0] && importStructuredFile(event.target.files[0])} />
+              <span>{busy ? "Importing..." : structuredFileName || "Choose Excel or CSV"}</span>
+              <input disabled={busy || !effectiveFrom} type="file" accept=".xlsx,.xls,.csv" onChange={(event) => event.target.files?.[0] && importStructuredFile(event.target.files[0])} />
             </label>
           </div>
-          {structuredCount > 0 && <p className="structured-count"><Check size={16} /> {structuredCount} timetable rows imported</p>}
-        </section>
-
+          {structuredCount > 0 && <p role="status" className="structured-count"><Check size={16} /> {structuredCount} timetable rows imported</p>}
+        </section> : <>
+        <div className="import-progress" role="status"><strong>Upload timetable PDFs</strong><span>{perspectives.filter(item => files[item.key]).length} of 3 selected</span></div>
         <div className="perspective-grid">
           {perspectives.map((item) => (
             <article className="perspective-card" key={item.key}>
@@ -357,7 +354,7 @@ export default function AdminTimetablePage() {
           ))}
         </div>
 
-        {saved && <p className="detected-count"><Check size={16} /> {detectedClasses} classes detected and saved</p>}
+        {saved && <p role="status" className="detected-count"><Check size={16} /> {detectedClasses} classes detected and saved</p>}
 
         {previewClasses && <section className="import-history">
           <h2>Programme PDF · {previewClasses.length} class slots</h2>
@@ -377,9 +374,9 @@ export default function AdminTimetablePage() {
 
         <button className="save-set-button" disabled={!complete || busy || !previewClasses?.length} onClick={saveCombinedSet}>
           {saved ? <Check size={18} /> : null}
-          {saved ? "Timetable published" : busy ? "Processing timetable" : "Save and publish all three PDFs"}
+          {saved ? "Timetable published" : busy ? "Processing timetable" : "Publish timetable"}
         </button>
-
+        </>}
         <section className="import-history">
           <div className="history-heading">
             <div><p className="eyebrow">Import history</p><h2>Saved timetable sets</h2></div>

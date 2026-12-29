@@ -250,6 +250,8 @@ drop policy if exists "admins review makeup requests" on public.makeup_requests;
 
 revoke all on public.profiles, public.class_records, public.timetable_sets, public.timetable_classes, public.makeup_requests from anon;
 grant select, update on public.profiles to authenticated;
+-- The server checks the admin profile and inserts the new user's profile.
+grant select, insert on public.profiles to service_role;
 grant select, insert, update, delete on public.class_records to authenticated;
 grant select, insert, update, delete on public.timetable_sets to authenticated;
 grant select, insert, update, delete on public.timetable_classes to authenticated;

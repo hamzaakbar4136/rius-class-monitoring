@@ -1,8 +1,10 @@
 "use client";
 
+import PageHeader from "@/app/PageHeader";
+
 import { useEffect, useState } from "react";
 import { CalendarPlus } from "lucide-react";
-import { getAppSession, homePathForRole, signOut, type AppSession } from "@/lib/auth";
+import { getAppSession, homePathForRole, type AppSession } from "@/lib/auth";
 import {
   fetchMakeupRequests,
   getAvailableRooms,
@@ -111,14 +113,7 @@ export default function MakeupRequestPage() {
 
   return (
     <main className="makeup-page">
-      <header className="makeup-header">
-        <div><p className="eyebrow">Teacher portal</p><h1>Request a makeup class</h1></div>
-        <button type="button" className="sync-now" onClick={() => {
-          void signOut()
-            .then(() => window.location.replace("/login"))
-            .catch((error: unknown) => setMessage(error instanceof Error ? error.message : "Could not sign out."));
-        }}>Sign out</button>
-      </header>
+      <PageHeader title="Request a makeup class" portal="Teacher portal" />
 
       <section className="makeup-content">
         <form className="create-user-card" onSubmit={submit}>
@@ -140,7 +135,7 @@ export default function MakeupRequestPage() {
           </label>
           <label>Reason<textarea value={reason} onChange={(event) => setReason(event.target.value)} required /></label>
           <button type="submit" disabled={busy || !preferredRoom}>{busy ? "Sending request" : "Submit for approval"}</button>
-          {message && <p className="create-user-message">{message}</p>}
+          {message && <p role="status" className="create-user-message">{message}</p>}
         </form>
 
         <section className="makeup-content">

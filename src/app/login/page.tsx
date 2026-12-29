@@ -8,6 +8,7 @@ export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState("");
+  const [visible, setVisible] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -43,14 +44,15 @@ export default function LoginPage() {
         <h1>Sign in</h1>
         <label>
           Email
-          <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} required />
+          <input autoComplete="username" type="email" value={email} onChange={(event) => setEmail(event.target.value)} required />
         </label>
         <label>
           Password
-          <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} required />
+          <input autoComplete="current-password" type={visible ? "text" : "password"} value={password} onChange={(event) => setPassword(event.target.value)} required />
         </label>
         <button type="submit" disabled={busy}><LogIn size={18} /> {busy ? "Signing in" : "Sign in"}</button>
-        {message && <p className="login-message">{message}</p>}
+        <label className="show-password"><input type="checkbox" checked={visible} onChange={event => setVisible(event.target.checked)} /> Show password</label>
+        {message && <p role="alert" className="login-message">{message}</p>}
         <div className="login-demo">
           <strong>Need an account?</strong>
           <span>Contact the system administrator.</span>

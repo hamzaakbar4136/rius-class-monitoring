@@ -1,7 +1,9 @@
 "use client";
 
+import PageHeader from "@/app/PageHeader";
+
 import { useEffect, useState } from "react";
-import { ArrowLeft, CalendarPlus, DoorOpen } from "lucide-react";
+import { CalendarPlus, DoorOpen } from "lucide-react";
 import { getAppSession, homePathForRole, type AppSession } from "@/lib/auth";
 import { fetchClassRecords } from "@/lib/cloud";
 import { type ClassRecord, type MakeupStatus } from "@/lib/db";
@@ -131,15 +133,13 @@ export default function MakeupsPage() {
 
   return (
     <main className="makeup-page">
-      <header className="makeup-header">
-        <a className="makeup-back" href="/admin/timetable" aria-label="Back to administration"><ArrowLeft size={20} /></a>
-        <div><p className="eyebrow">Administration</p><h1>Makeup requests and rooms</h1></div>
+      <PageHeader title="Makeup requests and rooms">
         <div className="makeup-tabs">
-          <button className={view === "requests" ? "active" : ""} onClick={() => setView("requests")}>Teacher requests ({pendingRequests.length})</button>
-          <button className={view === "makeups" ? "active" : ""} onClick={() => setView("makeups")}>Absences</button>
-          <button className={view === "rooms" ? "active" : ""} onClick={() => setView("rooms")}>Free rooms</button>
+          <button aria-pressed={view === "requests"} className={view === "requests" ? "active" : ""} onClick={() => setView("requests")}>Teacher requests ({pendingRequests.length})</button>
+          <button aria-pressed={view === "makeups"} className={view === "makeups" ? "active" : ""} onClick={() => setView("makeups")}>Absences</button>
+          <button aria-pressed={view === "rooms"} className={view === "rooms" ? "active" : ""} onClick={() => setView("rooms")}>Free rooms</button>
         </div>
-      </header>
+      </PageHeader>
 
       {message && <p className="excel-message">{message}</p>}
 

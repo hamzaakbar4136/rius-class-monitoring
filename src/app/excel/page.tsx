@@ -1,8 +1,10 @@
 "use client";
 
+import PageHeader from "@/app/PageHeader";
+
 import { useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
-import { ArrowLeft, Download, FileSpreadsheet, Upload } from "lucide-react";
+import { Download, FileSpreadsheet, Upload } from "lucide-react";
 import { db, type ClassRecord, type ExcelRow } from "@/lib/db";
 import { getAppSession, homePathForRole } from "@/lib/auth";
 import { fetchClassRecords } from "@/lib/cloud";
@@ -535,16 +537,14 @@ export default function ExcelPage() {
 
   return (
     <main className="excel-page">
-      <header className="excel-header">
-        <a className="excel-back" href="/monitor" aria-label="Back to monitor"><ArrowLeft size={20} /></a>
-        <div><p className="eyebrow">Committee records</p><h1>Teacher incident workbook</h1></div>
+      <PageHeader title="Teacher incident workbook">
         <div className="excel-header-actions">
           <button className="excel-export" onClick={exportFilteredRows}><Download size={17} /> Export rows</button>
           <button className="excel-export" onClick={exportCommitteeWorkbook} disabled={busy || !workbookName}>
             <Download size={17} /> {busy ? "Preparing" : "Committee export"}
           </button>
         </div>
-      </header>
+      </PageHeader>
 
       <section className="excel-actions">
         <label className="excel-upload">

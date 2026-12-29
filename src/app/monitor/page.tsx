@@ -1,10 +1,12 @@
 "use client";
 
+import PageHeader from "@/app/PageHeader";
+
 import { useEffect, useMemo, useState } from "react";
 import { Check, Clock3, Copy, RotateCcw, Search } from "lucide-react";
 import { db, type ClassRecord, type MonitoringStatus } from "@/lib/db";
 import { getSyncSummary, queueClassRecord, syncNow } from "@/lib/sync";
-import { getAppSession, homePathForRole, signOut, type AppSession } from "@/lib/auth";
+import { getAppSession, homePathForRole, type AppSession } from "@/lib/auth";
 import { fetchClassRecords, fetchTimetableClassesForDate, stableClassRecordId } from "@/lib/cloud";
 
 const slots = ["8:30-9:30", "9:30-10:30", "10:30-11:30", "11:30-12:30", "12:30-13:30", "14:00-15:00", "15:00-16:00"];
@@ -185,24 +187,19 @@ export default function MonitorPage() {
   const pendingCount = visibleRecords.filter((record) => record.status === "Unchecked").length;
   return (
     <main className="monitor-page">
-      <header className="monitor-header">
-        <div>
-          <p className="eyebrow">Teacher monitoring</p>
-          <h1>{displayDate(date)}</h1>
-        </div>
+      <PageHeader title={displayDate(date)} portal="Teacher monitoring">
         <div className="sync-actions">
           <button className="sync-now" onClick={runSync}>Sync now</button>
           <span className={pendingSync ? "sync-pending" : "sync-clear"}>{pendingSync ? `${pendingSync} pending` : "Local / synced"}</span>
           <button className="undo-button" onClick={undo} disabled={!lastRecord}><RotateCcw size={17} /> Undo</button>
           <button className="sync-now" onClick={markAllPresent}>Mark visible present</button>
-          <button className="sync-now" onClick={() => { void signOut().then(() => window.location.replace("/login")).catch((error: unknown) => setErrorMessage(error instanceof Error ? error.message : "Could not sign out.")); }}>Sign out</button>
         </div>
-      </header>
+      </PageHeader>
 
       <section className="monitor-controls">
         <div className="date-nav">
           <button onClick={() => setDate((value) => shiftDate(value, -1))}>Previous</button>
-          <input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
+          <input aria-label="Monitoring date" type="date" value={date} onChange={(event) => setDate(event.target.value)} />
           <button onClick={() => setDate((value) => shiftDate(value, 1))}>Next</button>
         </div>
         <label className="search-box">
@@ -213,7 +210,7 @@ export default function MonitorPage() {
 
       <nav className="slot-strip" aria-label="Time slots">
         {slots.map((item) => (
-          <button key={item} className={slot === item ? "active" : ""} onClick={() => setSlot(item)}>{item}</button>
+          <button key={item} aria-pressed={slot === item} className={slot === item ? "active" : ""} onClick={() => setSlot(item)}>{item}</button>
         ))}
       </nav>
 
