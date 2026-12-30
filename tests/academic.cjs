@@ -10,7 +10,7 @@ assert.equal(campusDate(new Date("2026-12-28T20:00:00Z")), "2026-12-29");
 assert.equal(offset("2026-01-01", -1), "2025-12-31");
 assert.equal(currentSlot(standardSlots, new Date("2026-12-29T04:30:00Z")), "9:30-10:30");
 assert.equal(currentSlot(standardSlots, new Date("2026-12-29T08:40:00Z")), undefined);
-assert.deepEqual(locationFor("F-214"), { building: "F", floor: "Floor 2" });
+assert.deepEqual(locationFor("F-214"), { building: "F" });
 const row = {
   id: "a",
   teacherCode: "A",
@@ -34,4 +34,5 @@ assert.deepEqual(counts(["Present", "Late", "Absent", "Unchecked"].map((status) 
   Unchecked: 1,
   completion: 75,
 });
+assert.equal(academic.campusTime(new Date("2026-12-30T19:03:00Z")), "00:03");
 console.log("Academic checks passed");

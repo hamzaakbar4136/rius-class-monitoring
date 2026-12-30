@@ -32,6 +32,7 @@ async function load(from: string, to: string) {
       const mark = index.get(r.date + key(r));
       return {
         ...r,
+        recordId: mark?.id,
         status: mark?.status || ("Unchecked" as const),
         reason: mark?.reason || "",
         late: mark?.lateTime || "",
@@ -138,7 +139,7 @@ export default function Dashboard() {
       !["Completed", "Cancelled"].includes(r.makeup) &&
       !data?.requests.some(
         (m) =>
-          m.originalClassDate === r.date &&
+          (m.sourceId ? m.sourceId === r.recordId : m.originalClassDate === r.date) &&
           m.teacherCode === r.teacherCode &&
           m.section === r.section &&
           m.status === "completed" &&

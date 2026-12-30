@@ -1,6 +1,7 @@
 "use client";
 
 import Account from "./Account";
+import { publishedDates, requireSupabase, weekRows } from "@/lib/cloud";
 import PageHeader from "@/app/PageHeader";
 
 import { useEffect, useState } from "react";
@@ -22,6 +23,7 @@ function roleLabel(role: AppRole) {
 }
 
 export default function AdminUsersPage() {
+  const [teachers, setTeachers] = useState<{ code: string; name: string }[]>([]);
   const [self, setSelf] = useState("");
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
@@ -43,6 +45,19 @@ export default function AdminUsersPage() {
         }
         setSelf(session.id);
         await refreshUsers();
+        const { data, error } = await requireSupabase().rpc("timetable_teachers");
+        if (error?.code === "PGRST202") {
+          const [latest] = await publishedDates("9999-12-31");
+          if (!latest) return;
+          const names = new Map<string,string>();
+          for (const row of await weekRows(latest)) {
+            if (row.teacherCode && !names.get(row.teacherCode)) names.set(row.teacherCode,row.teacherName);
+          }
+          setTeachers(Array.from(names, ([code,name]) => ({code,name})));
+          return;
+        }
+        if (error) throw Error(error.message);
+        setTeachers(data || []);
       } catch (error) {
         setMessage(error instanceof Error ? error.message : "Could not load user accounts.");
       }
@@ -86,8 +101,17 @@ export default function AdminUsersPage() {
     }
   }
 
+  const directory = teachers
+    .map((t) => ({
+      ...t,
+      assigned: users.find((u) => u.active && u.roles.includes("teacher") && u.teacherCode === t.code)?.id,
+    }))
+    .sort((a, b) => (a.name || a.code).localeCompare(b.name || b.code));
   const matches = users.filter((user) =>
-    [user.name, user.email, roleLabel(user.role)].join(" ").toLowerCase().includes(query.trim().toLowerCase()),
+    [user.name, user.email, user.teacherCode, ...user.roles.map(roleLabel)]
+      .join(" ")
+      .toLowerCase()
+      .includes(query.trim().toLowerCase()),
   );
   return (
     <main className="admin-users-page">
@@ -99,6 +123,48 @@ export default function AdminUsersPage() {
             <Plus size={18} />
             <strong>Create account</strong>
           </div>
+          <label>
+            Role
+            <select
+              value={role}
+              onChange={(event) => {
+                setRole(event.target.value as AppRole);
+                setTeacherCode("");
+                if (teacherCode) setName("");
+              }}
+            >
+              <option value="monitor">Monitoring user</option>
+              <option value="teacher">Teacher</option>
+              <option value="admin">Admin</option>
+            </select>
+          </label>
+          {role === "teacher" && (
+            <label>
+              Timetable teacher
+              <select
+                required
+                value={teacherCode}
+                onChange={(e) => {
+                  const teacher = directory.find((t) => t.code === e.target.value);
+                  setTeacherCode(e.target.value);
+                  setName(teacher?.name || "");
+                }}
+              >
+                <option value="">Choose a teacher</option>
+                {directory.map((t) => (
+                  <option key={t.code} value={t.code} disabled={!!t.assigned}>
+                    {t.name || "Name unavailable"} · {t.code}
+                    {t.assigned ? " (linked)" : ""}
+                  </option>
+                ))}
+              </select>
+              <small>
+                {teachers.length
+                  ? "This code determines which absences the teacher can see."
+                  : "Publish a timetable with teacher codes first."}
+              </small>
+            </label>
+          )}
           <label>
             Name
             <input value={name} onChange={(event) => setName(event.target.value)} required />
@@ -125,20 +191,6 @@ export default function AdminUsersPage() {
               required
             />
           </label>
-          <label>
-            Role
-            <select value={role} onChange={(event) => setRole(event.target.value as AppRole)}>
-              <option value="monitor">Monitoring user</option>
-              <option value="teacher">Teacher</option>
-              <option value="admin">Admin</option>
-            </select>
-          </label>
-          {role === "teacher" && (
-            <label>
-              Teacher code
-              <input value={teacherCode} onChange={(event) => setTeacherCode(event.target.value)} required />
-            </label>
-          )}
           <button type="submit" disabled={creating}>
             {creating ? "Creating..." : "Create user"}
           </button>
@@ -166,12 +218,13 @@ export default function AdminUsersPage() {
               <div>
                 <strong>{user.name}</strong>
                 <span>{user.email}</span>
+                {user.teacherCode && <span>Teacher · {user.teacherCode}</span>}
               </div>
               <span className="user-role">{user.roles.map(roleLabel).join(", ")}</span>
               <button disabled={!self || user.id === self} onClick={() => void toggleActive(user)}>
                 {user.active ? "Deactivate" : "Activate"}
               </button>
-              <Account user={user} refresh={refreshUsers} self={user.id === self} />
+              <Account directory={directory} user={user} refresh={refreshUsers} self={user.id === self} />
             </article>
           ))}
         </div>

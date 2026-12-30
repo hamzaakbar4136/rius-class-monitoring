@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
+import PageHelp from "./PageHelp";
 import { usePathname } from "next/navigation";
 import {
   LayoutDashboard,
@@ -87,6 +88,7 @@ export default function PageHeader({
             )}
           </nav>
         )}
+        <PageHelp/>
         {!online && <span role="status">Offline</span>}
         <button
           aria-label="Toggle dark mode"

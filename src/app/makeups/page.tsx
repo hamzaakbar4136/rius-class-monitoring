@@ -287,7 +287,7 @@ export default function MakeupsPage() {
                   {request.teacherName} ({request.teacherCode}) · {request.subjectName}
                 </strong>
                 <p>
-                  {request.section} · Missed {displayDate(request.originalClassDate)}
+                  {request.section} · Missed {displayDate(request.originalClassDate)} {request.originalSlot}
                 </p>
                 <p>
                   Requested {displayDate(request.requestedDate)} · {request.requestedSlot} · Preferred room:{" "}
@@ -370,10 +370,16 @@ export default function MakeupsPage() {
                   {record.subjectCode} — {record.subjectName}
                 </strong>
                 <p>
-                  {record.date} · {record.section} · {record.teacherCode} · {record.reason}
+                  {record.date} · {record.slot} · {record.section} · {record.teacherCode} · {record.reason}
                 </p>
               </div>
-              {requests.some((q) => q.sourceId === record.id && ["approved", "completed"].includes(q.status)) ? (
+              {requests.some((q) => q.sourceId === record.id && q.status === "pending") ? (
+                <button className="primary" onClick={() => setView("requests")}>
+                  Review pending request
+                </button>
+              ) : requests.some(
+                  (q) => q.sourceId === record.id && ["approved", "completed"].includes(q.status),
+                ) ? (
                 <strong>
                   {record.makeupDate} · {record.makeupTime} · {record.makeupRoom} ·{" "}
                   {record.makeupStatus === "Completed" ? "Completed" : "Booked"}

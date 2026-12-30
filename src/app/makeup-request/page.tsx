@@ -5,25 +5,15 @@ import PageHeader from "@/app/PageHeader";
 import { useEffect, useState } from "react";
 import { CalendarPlus } from "lucide-react";
 import { getAppSession, homePathForRole, type AppSession } from "@/lib/auth";
-import { fetchMakeupRequests, getAvailableRooms, submitMakeupRequest, type MakeupRequest } from "@/lib/makeup";
-
-const slots = [
-  "8:30-9:30",
-  "9:30-10:30",
-  "10:30-11:30",
-  "11:30-12:30",
-  "12:30-13:30",
-  "14:00-15:00",
-  "15:00-16:00",
-];
-
-function todayString() {
-  const date = new Date();
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
+import { campusDate as todayString, standardSlots as slots } from "@/lib/academic";
+import {
+  fetchMyAbsences,
+  type Absence,
+  fetchMakeupRequests,
+  getAvailableRooms,
+  submitMakeupRequest,
+  type MakeupRequest,
+} from "@/lib/makeup";
 
 function displayDate(value: string) {
   return new Date(`${value}T12:00:00`).toLocaleDateString();
@@ -31,6 +21,11 @@ function displayDate(value: string) {
 
 export default function MakeupRequestPage() {
   const [session, setSession] = useState<AppSession | null>(null);
+  const [absences, setAbsences] = useState<Absence[]>([]);
+  const [source, setSource] = useState<Absence | null>(null);
+  const [refresh, setRefresh] = useState(0);
+  const [lastUpdated, setLastUpdated] = useState("");
+  const [syncError, setSyncError] = useState("");
   const [requests, setRequests] = useState<MakeupRequest[]>([]);
   const [subjectName, setSubjectName] = useState("");
   const [section, setSection] = useState("");
@@ -58,7 +53,6 @@ export default function MakeupRequestPage() {
         }
         if (!active) return;
         setSession(currentSession);
-        setRequests((await fetchMakeupRequests()).filter((r) => r.teacherUserId === currentSession.id));
       } catch (error) {
         if (active) setMessage(error instanceof Error ? error.message : "Could not load makeup requests.");
       }
@@ -68,6 +62,62 @@ export default function MakeupRequestPage() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!session) return;
+    let active = true,
+      loading = false;
+    const load = async () => {
+      if (loading || document.hidden) return;
+      loading = true;
+      try {
+        const [missed, history] = await Promise.allSettled([fetchMyAbsences(), fetchMakeupRequests(session.id)]);
+        if (active) {
+          if (history.status === "fulfilled") setRequests(history.value);
+          if (missed.status === "rejected" || history.status === "rejected") {
+            setAbsences([]);
+            setLastUpdated("");
+            setSyncError("Attendance could not be refreshed. You can still use New request.");
+            return;
+          }
+          setAbsences(missed.value);
+          setLastUpdated(new Date().toLocaleTimeString());
+          setSyncError("");
+        }
+      } catch (e) {
+        if (active) setSyncError(e instanceof Error ? e.message : "Unable to refresh classes.");
+      } finally {
+        loading = false;
+      }
+    };
+    void load();
+    const timer = setInterval(load, 15000);
+    document.addEventListener("visibilitychange", load);
+    window.addEventListener("online", load);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", load);
+      window.removeEventListener("online", load);
+    };
+  }, [session, refresh]);
+  function startRequest(row: Absence | null) {
+    setSource(row);
+    setSubjectName(row?.subject || "");
+    setSection(row?.section || "");
+    setOriginalClassDate(row?.missed_date || todayString());
+    setReason("");
+    setMessage("");
+    setRequestedDate(todayString());
+    setRequestedSlot(slots[2]);
+    document.getElementById("request-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  function stateFor(row: Absence) {
+    const link = requests.find((r) => r.sourceId === row.id && r.status !== "rejected");
+    return (
+      link?.status || (["Completed", "Cancelled"].includes(row.makeup_status || "") ? row.makeup_status : null)
+    );
+  }
+  const stale = source && (!absences.some((a) => a.id === source.id) || stateFor(source));
   useEffect(() => {
     let active = true;
     setAvailableRooms([]);
@@ -97,7 +147,8 @@ export default function MakeupRequestPage() {
     setBusy(true);
     setMessage("");
     try {
-      await submitMakeupRequest({
+      const created = await submitMakeupRequest({
+        sourceId: source?.id,
         subjectName,
         section,
         originalClassDate,
@@ -106,7 +157,10 @@ export default function MakeupRequestPage() {
         preferredRoom,
         reason,
       });
-      setRequests((await fetchMakeupRequests()).filter((r) => r.teacherUserId === session?.id));
+      setRequests((old) => [created, ...old.filter((r) => r.id !== created.id)]);
+      setSource(null);
+      setOriginalClassDate(todayString());
+      setRefresh((x) => x + 1);
       setSubjectName("");
       setSection("");
       setReason("");
@@ -120,29 +174,77 @@ export default function MakeupRequestPage() {
 
   return (
     <main className="makeup-page">
-      <PageHeader title="Request a makeup class" portal="Teacher portal" />
+      <PageHeader title="My absences and makeup requests" portal="Teacher portal">
+        <div className="tools">
+          <button onClick={() => setRefresh((x) => x + 1)}>Refresh</button>
+          <button className="primary" disabled={busy} onClick={() => startRequest(null)}>
+            New request
+          </button>
+        </div>
+      </PageHeader>
 
       <section className="makeup-content">
-        <form className="create-user-card" onSubmit={submit}>
+        <section className="panel missed-classes">
+          <div className="spread">
+            <h2>My absences ({absences.length})</h2>
+            <small>{lastUpdated && "Updated " + lastUpdated + " · "}Refreshes every 15 seconds</small>
+          </div>
+          {syncError && <p role="alert">{syncError}</p>}
+          {!lastUpdated && !syncError && <p>Loading attendance…</p>}
+          {lastUpdated && !absences.length && <p>No recorded absences.</p>}
+          <div className="scroll">
+            {absences.map((row) => (
+              <article key={row.id} className="spread">
+                <div>
+                  <strong>
+                    {row.subject} · {row.section}
+                  </strong>
+                  <p>
+                    {displayDate(row.missed_date)} · {row.slot} · {row.room || "No room recorded"}
+                  </p>
+                </div>
+                {stateFor(row) ? (
+                  <span>Makeup · {stateFor(row)}</span>
+                ) : (
+                  <button disabled={busy} onClick={() => startRequest(row)}>
+                    Request makeup
+                  </button>
+                )}
+              </article>
+            ))}
+          </div>
+        </section>
+        <form id="request-form" className="create-user-card" onSubmit={submit}>
           <div className="create-user-title">
             <CalendarPlus size={18} />
-            <strong>New request</strong>
+            <strong>{source ? "Makeup for " + source.slot : "New request"}</strong>
           </div>
           <p>
             {session?.name} · {session?.teacherCode}
           </p>
           <label>
             Course title
-            <input value={subjectName} onChange={(event) => setSubjectName(event.target.value)} required />
+            <input
+              readOnly={!!source}
+              value={subjectName}
+              onChange={(event) => setSubjectName(event.target.value)}
+              required
+            />
           </label>
           <label>
             Section
-            <input value={section} onChange={(event) => setSection(event.target.value)} required />
+            <input
+              readOnly={!!source}
+              value={section}
+              onChange={(event) => setSection(event.target.value)}
+              required
+            />
           </label>
           <label>
             Original missed class date
             <input
               type="date"
+              readOnly={!!source}
               value={originalClassDate}
               onChange={(event) => setOriginalClassDate(event.target.value)}
               required
@@ -183,7 +285,10 @@ export default function MakeupRequestPage() {
             Reason
             <textarea value={reason} onChange={(event) => setReason(event.target.value)} required />
           </label>
-          <button type="submit" disabled={busy || !preferredRoom}>
+          {stale && (
+            <p role="alert">This absence is no longer available. Choose another class or start a new request.</p>
+          )}
+          <button type="submit" disabled={busy || !!stale || !preferredRoom}>
             {busy ? "Sending request" : "Submit for approval"}
           </button>
           {message && (
@@ -205,8 +310,8 @@ export default function MakeupRequestPage() {
                   {request.subjectName} · {request.section}
                 </strong>
                 <p>
-                  Missed {displayDate(request.originalClassDate)} · Requested {displayDate(request.requestedDate)}{" "}
-                  at {request.requestedSlot}
+                  Missed {displayDate(request.originalClassDate)} {request.originalSlot} · Requested{" "}
+                  {displayDate(request.requestedDate)} at {request.requestedSlot}
                 </p>
                 <p>{request.reason}</p>
               </div>

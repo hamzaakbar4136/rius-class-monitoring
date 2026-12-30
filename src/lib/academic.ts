@@ -27,10 +27,16 @@ export function interval(slot: string) {
     end = minutes(b);
   return end > start ? [start, end] : null;
 }
+export function campusTime(now = new Date()) {
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Karachi",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(now);
+}
 export function currentSlot(slots: string[], now = new Date()) {
-  const time = minutes(
-    new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Karachi", hour: "2-digit", minute: "2-digit" }).format(now),
-  );
+  const time = minutes(campusTime(now));
   return slots.find((s) => {
     const t = interval(s);
     return t && t[0] <= time && time < t[1];
@@ -41,9 +47,7 @@ export function locationFor(room: string) {
     .trim()
     .toUpperCase()
     .match(/^([A-Z])[- ]?(\d+)$/);
-  if (!match) return { building: room ? "Labs & other" : "Unassigned", floor: "" };
-  const digits = match[2];
-  return { building: match[1], floor: digits.length >= 3 ? "Floor " + digits.slice(0, -2) : "" };
+  return { building: match?.[1] || (room.trim() ? "Labs & other" : "Unassigned") };
 }
 export function key(row: Pick<ClassRecord, "slot" | "room" | "section" | "subjectCode" | "teacherCode">) {
   return [row.slot, row.room, row.section, row.subjectCode, row.teacherCode]

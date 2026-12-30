@@ -1,13 +1,14 @@
 import { db, type ClassRecord, type SyncOutboxItem, type TimetableSet } from "./db";
 import { getSupabase } from "./supabase";
 
-export async function queueClassRecord(record: ClassRecord, ownerId: string) {
+export async function queueClassRecord(record: ClassRecord, ownerId: string, attendanceOnly = false) {
   const now = new Date().toISOString();
   const pending: ClassRecord = { ...record, syncState: "pending", syncUpdatedAt: now };
   await db.transaction("rw", db.classRecords, db.syncOutbox, async () => {
     await db.classRecords.put(pending);
     await db.syncOutbox.put({
       ownerId,
+      attendanceOnly,
       id: `classRecord:${ownerId}:${record.id}`,
       entity: "classRecord",
       entityId: record.id,
@@ -21,6 +22,18 @@ export async function queueClassRecord(record: ClassRecord, ownerId: string) {
   });
 }
 
+export async function submitAttendance(records: ClassRecord[], owner: string) {
+  await db.transaction("rw", db.drafts, db.classRecords, db.syncOutbox, async () => {
+    for (const record of records) {
+      const id = owner + ":" + record.id;
+      const draft = await db.drafts.get(id);
+      if (!draft || draft.record.updatedAt !== record.updatedAt)
+        throw Error("The draft changed in another tab. Reload before submitting.");
+      await queueClassRecord(record, owner, true);
+      await db.drafts.delete(id);
+    }
+  });
+}
 export async function queueTimetableSet(set: TimetableSet) {
   const now = new Date().toISOString();
   const pending: TimetableSet = { ...set, syncState: "pending", syncUpdatedAt: now };
@@ -116,10 +129,14 @@ async function flushQueue() {
           reason: record.reason,
           remarks: record.remarks,
           late_time: record.lateTime,
-          makeup_date: record.makeupDate || null,
-          makeup_time: record.makeupTime || null,
-          makeup_room: record.makeupRoom || null,
-          makeup_status: record.makeupStatus || null,
+          ...(item.attendanceOnly
+            ? {}
+            : {
+                makeup_date: record.makeupDate || null,
+                makeup_time: record.makeupTime || null,
+                makeup_room: record.makeupRoom || null,
+                makeup_status: record.makeupStatus || null,
+              }),
           reported_by: record.reportedBy,
           updated_at: record.updatedAt,
         });

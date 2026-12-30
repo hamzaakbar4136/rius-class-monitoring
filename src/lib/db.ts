@@ -4,6 +4,7 @@ export type SyncState = "pending" | "synced" | "conflict";
 export type AppRole = "admin" | "monitor" | "teacher";
 
 export type SyncOutboxItem = {
+  attendanceOnly?:boolean;
   ownerId?:string;
   id: string;
   entity: "classRecord" | "timetableSet" | "timetableImport";
@@ -136,6 +137,7 @@ const db = new Dexie("rius-monitor") as Dexie & {
   extractedBoxes: EntityTable<ExtractedBox, "id">;
   classRecords: EntityTable<ClassRecord, "id">;
   timetableSets: EntityTable<TimetableSet, "id">;
+  drafts: EntityTable<{ id:string; owner:string; date:string; record:ClassRecord }, "id">;
   syncOutbox: EntityTable<SyncOutboxItem, "id">;
   excelRows: EntityTable<ExcelRow, "id">;
   timetableClasses: EntityTable<TimetableClass, "id">;
@@ -229,5 +231,7 @@ db.version(10).stores({
   timetableClasses: "id, effectiveFrom, dayOfWeek, slot, teacherCode, room, confidence",
   committeeWorkbooks: "id, updatedAt",
 });
+
+db.version(11).stores({drafts:"id, [owner+date]"});
 
 export { db };

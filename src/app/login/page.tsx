@@ -1,4 +1,5 @@
 "use client";
+import PageHelp from "../PageHelp";
 
 import { useEffect, useState } from "react";
 import { LogIn } from "lucide-react";
@@ -41,7 +42,7 @@ export default function LoginPage() {
     <main className="login-page">
       <form className="login-card" onSubmit={handleSubmit}>
         <p className="eyebrow">RIUS Class Monitor</p>
-        <h1>Sign in</h1>
+        <div className="spread"><h1>Sign in</h1><PageHelp/></div>
         <label>
           Email
           <input autoComplete="username" type="email" value={email} onChange={(event) => setEmail(event.target.value)} required />

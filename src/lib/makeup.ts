@@ -7,6 +7,7 @@ export type MakeupRequestStatus = "pending" | "approved" | "completed" | "reject
 export type MakeupRequest = {
   id: string;
   sourceId: string | null;
+  originalSlot: string | null;
   teacherUserId: string;
   teacherName: string;
   teacherCode: string;
@@ -28,6 +29,7 @@ export type MakeupRequest = {
 type CloudMakeupRequest = {
   id: string;
   source_record_id: string | null;
+  original_slot: string | null;
   teacher_user_id: string;
   teacher_name: string;
   teacher_code: string;
@@ -56,6 +58,7 @@ function fromCloud(row: CloudMakeupRequest): MakeupRequest {
   return {
     id: row.id,
     sourceId: row.source_record_id,
+    originalSlot: row.original_slot,
     teacherUserId: row.teacher_user_id,
     teacherName: row.teacher_name,
     teacherCode: row.teacher_code,
@@ -75,12 +78,32 @@ function fromCloud(row: CloudMakeupRequest): MakeupRequest {
   };
 }
 
-export async function fetchMakeupRequests() {
-  const requests: MakeupRequest[] = [];
+export type Absence = {
+  id: string;
+  missed_date: string;
+  slot: string;
+  subject: string;
+  section: string;
+  room: string;
+  makeup_status: string | null;
+};
+export async function fetchMyAbsences() {
+  const rows: Absence[] = [];
   for (let start = 0; ; start += 500) {
     const { data, error } = await requireSupabase()
-      .from("makeup_requests")
-      .select("*")
+      .rpc("my_absences")
+      .range(start, start + 499);
+    if (error) throw Error(error.message);
+    rows.push(...(data || []));
+    if (!data || data.length < 500) return rows;
+  }
+}
+export async function fetchMakeupRequests(owner?: string) {
+  const requests: MakeupRequest[] = [];
+  for (let start = 0; ; start += 500) {
+    let query = requireSupabase().from("makeup_requests").select("*");
+    if (owner) query = query.eq("teacher_user_id", owner);
+    const { data, error } = await query
       .order("created_at", { ascending: false })
       .order("id")
       .range(start, start + 499);
@@ -91,6 +114,7 @@ export async function fetchMakeupRequests() {
 }
 
 export async function submitMakeupRequest(request: {
+  sourceId?: string;
   subjectName: string;
   section: string;
   originalClassDate: string;
@@ -102,6 +126,7 @@ export async function submitMakeupRequest(request: {
   const { data, error } = await requireSupabase()
     .from("makeup_requests")
     .insert({
+      source_record_id: request.sourceId || null,
       subject_name: request.subjectName.trim(),
       section: request.section.trim(),
       original_class_date: request.originalClassDate,
@@ -112,7 +137,7 @@ export async function submitMakeupRequest(request: {
     })
     .select("*")
     .single();
-  if (error) throw new Error(error.message);
+  if (error) throw Error(error.code === "23505" ? "A request already exists for this class." : error.message);
   return fromCloud(data as CloudMakeupRequest);
 }
 

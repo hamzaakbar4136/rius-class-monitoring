@@ -456,3 +456,45 @@ html[data-theme] main,.board *{background:white!important;color:black!important;
  html[data-theme] main .board *{color:black!important;background:white!important}
  .board .panel th{color:black}
 }
+
+.check-controls { min-width:0; padding:0; margin:0; border:0; }
+.submit-checks {
+  position:sticky; bottom:0; z-index:12; display:flex; align-items:center; justify-content:space-between;
+  gap:12px; padding:12px max(14px,calc((100% - 1072px)/2)); background:white;
+  border-top:1px solid var(--line); box-shadow:0 -4px 18px #142f3310;
+}
+.submit-checks small {display:block; margin-top:4px}
+.submit-checks button.primary {min-width:120px; min-height:48px; font-size:16px}
+.user-card .account .role-toggle {padding-inline:18px; margin-bottom:6px; min-width:130px}
+.user-card .account .tools label {text-transform:capitalize; font-size:15px}
+.user-card .account [role=status] {color:var(--ink); font-weight:600}
+.page-help {color:var(--ink); background:var(--paper); padding:0; border:1px solid var(--line); border-radius:16px; width:min(600px,94vw)}
+.page-help::backdrop {background:#081f25aa}
+.page-help .spread {padding:14px; border-bottom:1px solid var(--line)}
+.page-help select {max-width:65%; color:var(--ink); background:var(--paper); padding:8px; border-radius:8px; border:1px solid var(--line)}
+.app-bar .page-help button,.login-card .page-help button {color:white; background:var(--green); padding-inline:12px}
+.page-help article {overflow:auto; max-height:62dvh; padding:18px; line-height:1.55}
+.page-help article h2 {margin:0; font-size:22px}
+.page-help article h3 {font-size:16px; margin:16px 0 0}
+.page-help article p {margin:4px 0 12px; color:var(--muted); font-size:15px}
+.login-card .help-button {padding-inline:12px}
+html[data-theme=dark] .submit-checks {background:#192e33}
+@media(max-width:740px){
+  .monitor-page:has(.app-bar nav) .submit-checks{bottom:calc(84px + env(safe-area-inset-bottom))}
+  .monitor-page:has(.app-bar nav){padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+  .submit-checks button.primary{min-width:96px}
+  .submit-checks {font-size:14px}
+}
+@media(max-width:520px){
+ .app-bar {gap:5px}
+ .app-bar>button {padding-inline:7px; gap:4px}
+ .app-bar strong {font-size:16px}
+}
+.missed-classes {margin-bottom:18px}
+.missed-classes article {padding:14px 0;border-top:1px solid var(--line)}
+.missed-classes p {color:var(--muted);margin:4px 0}
+.missed-classes .scroll {margin-top:12px;max-height:330px}
+.missed-classes button {color:var(--green);font-weight:700}
+#request-form {scroll-margin-top:16px}
+#request-form input[readonly] {background:var(--paper);color:var(--muted)}
+#request-form [role=alert] {grid-column:1/-1}
