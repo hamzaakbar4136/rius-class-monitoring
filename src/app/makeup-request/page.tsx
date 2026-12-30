@@ -5,14 +5,17 @@ import PageHeader from "@/app/PageHeader";
 import { useEffect, useState } from "react";
 import { CalendarPlus } from "lucide-react";
 import { getAppSession, homePathForRole, type AppSession } from "@/lib/auth";
-import {
-  fetchMakeupRequests,
-  getAvailableRooms,
-  submitMakeupRequest,
-  type MakeupRequest,
-} from "@/lib/makeup";
+import { fetchMakeupRequests, getAvailableRooms, submitMakeupRequest, type MakeupRequest } from "@/lib/makeup";
 
-const slots = ["8:30-9:30", "9:30-10:30", "10:30-11:30", "11:30-12:30", "12:30-13:30", "14:00-15:00", "15:00-16:00"];
+const slots = [
+  "8:30-9:30",
+  "9:30-10:30",
+  "10:30-11:30",
+  "11:30-12:30",
+  "12:30-13:30",
+  "14:00-15:00",
+  "15:00-16:00",
+];
 
 function todayString() {
   const date = new Date();
@@ -49,18 +52,20 @@ export default function MakeupRequestPage() {
           window.location.replace("/login");
           return;
         }
-        if (currentSession.role !== "teacher") {
+        if (!currentSession.roles.includes("teacher")) {
           window.location.replace(homePathForRole(currentSession.role));
           return;
         }
         if (!active) return;
         setSession(currentSession);
-        setRequests(await fetchMakeupRequests());
+        setRequests((await fetchMakeupRequests()).filter((r) => r.teacherUserId === currentSession.id));
       } catch (error) {
         if (active) setMessage(error instanceof Error ? error.message : "Could not load makeup requests.");
       }
     })();
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -77,7 +82,9 @@ export default function MakeupRequestPage() {
       .catch((error: unknown) => {
         if (active) setMessage(error instanceof Error ? error.message : "Could not check room availability.");
       });
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [session, requestedDate, requestedSlot]);
 
   async function submit(event: React.FormEvent) {
@@ -99,7 +106,7 @@ export default function MakeupRequestPage() {
         preferredRoom,
         reason,
       });
-      setRequests(await fetchMakeupRequests());
+      setRequests((await fetchMakeupRequests()).filter((r) => r.teacherUserId === session?.id));
       setSubjectName("");
       setSection("");
       setReason("");
@@ -117,34 +124,90 @@ export default function MakeupRequestPage() {
 
       <section className="makeup-content">
         <form className="create-user-card" onSubmit={submit}>
-          <div className="create-user-title"><CalendarPlus size={18} /><strong>New request</strong></div>
-          <p>{session?.name} · {session?.teacherCode}</p>
-          <label>Course title<input value={subjectName} onChange={(event) => setSubjectName(event.target.value)} required /></label>
-          <label>Section<input value={section} onChange={(event) => setSection(event.target.value)} required /></label>
-          <label>Original missed class date<input type="date" value={originalClassDate} onChange={(event) => setOriginalClassDate(event.target.value)} required /></label>
-          <label>Requested date<input type="date" value={requestedDate} onChange={(event) => setRequestedDate(event.target.value)} min={todayString()} required /></label>
-          <label>Requested time slot
+          <div className="create-user-title">
+            <CalendarPlus size={18} />
+            <strong>New request</strong>
+          </div>
+          <p>
+            {session?.name} · {session?.teacherCode}
+          </p>
+          <label>
+            Course title
+            <input value={subjectName} onChange={(event) => setSubjectName(event.target.value)} required />
+          </label>
+          <label>
+            Section
+            <input value={section} onChange={(event) => setSection(event.target.value)} required />
+          </label>
+          <label>
+            Original missed class date
+            <input
+              type="date"
+              value={originalClassDate}
+              onChange={(event) => setOriginalClassDate(event.target.value)}
+              required
+            />
+          </label>
+          <label>
+            Requested date
+            <input
+              type="date"
+              value={requestedDate}
+              onChange={(event) => setRequestedDate(event.target.value)}
+              min={todayString()}
+              required
+            />
+          </label>
+          <label>
+            Requested time slot
             <select value={requestedSlot} onChange={(event) => setRequestedSlot(event.target.value)}>
-              {slots.map((slot) => <option key={slot}>{slot}</option>)}
+              {slots.map((slot) => (
+                <option key={slot}>{slot}</option>
+              ))}
             </select>
           </label>
-          <label>Available room
-            <select value={preferredRoom} onChange={(event) => setPreferredRoom(event.target.value)} required disabled={availableRooms.length === 0}>
-              {availableRooms.map((room) => <option key={room}>{room}</option>)}
+          <label>
+            Available room
+            <select
+              value={preferredRoom}
+              onChange={(event) => setPreferredRoom(event.target.value)}
+              required
+              disabled={availableRooms.length === 0}
+            >
+              {availableRooms.map((room) => (
+                <option key={room}>{room}</option>
+              ))}
             </select>
           </label>
-          <label>Reason<textarea value={reason} onChange={(event) => setReason(event.target.value)} required /></label>
-          <button type="submit" disabled={busy || !preferredRoom}>{busy ? "Sending request" : "Submit for approval"}</button>
-          {message && <p role="status" className="create-user-message">{message}</p>}
+          <label>
+            Reason
+            <textarea value={reason} onChange={(event) => setReason(event.target.value)} required />
+          </label>
+          <button type="submit" disabled={busy || !preferredRoom}>
+            {busy ? "Sending request" : "Submit for approval"}
+          </button>
+          {message && (
+            <p role="status" className="create-user-message">
+              {message}
+            </p>
+          )}
         </form>
 
         <section className="makeup-content">
-          <div className="makeup-summary"><CalendarPlus size={18} /><span>My makeup requests</span></div>
+          <div className="makeup-summary">
+            <CalendarPlus size={18} />
+            <span>My makeup requests</span>
+          </div>
           {requests.map((request) => (
             <article className="makeup-card" key={request.id}>
               <div>
-                <strong>{request.subjectName} · {request.section}</strong>
-                <p>Missed {displayDate(request.originalClassDate)} · Requested {displayDate(request.requestedDate)} at {request.requestedSlot}</p>
+                <strong>
+                  {request.subjectName} · {request.section}
+                </strong>
+                <p>
+                  Missed {displayDate(request.originalClassDate)} · Requested {displayDate(request.requestedDate)}{" "}
+                  at {request.requestedSlot}
+                </p>
                 <p>{request.reason}</p>
               </div>
               <div className="makeup-fields">

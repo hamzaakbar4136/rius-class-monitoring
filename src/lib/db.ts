@@ -4,6 +4,7 @@ export type SyncState = "pending" | "synced" | "conflict";
 export type AppRole = "admin" | "monitor" | "teacher";
 
 export type SyncOutboxItem = {
+  ownerId?:string;
   id: string;
   entity: "classRecord" | "timetableSet" | "timetableImport";
   entityId: string;

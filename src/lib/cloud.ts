@@ -1,3 +1,4 @@
+import { offset } from "./academic";
 import type { ClassRecord, TimetableClass } from "./db";
 import { getSupabase } from "./supabase";
 
@@ -44,7 +45,7 @@ type CloudTimetableClass = {
   confidence: "high" | "review";
 };
 
-function requireSupabase() {
+export function requireSupabase() {
   const supabase = getSupabase();
   if (!supabase) throw new Error("Supabase is not configured for this deployment.");
   return supabase;
@@ -79,13 +80,16 @@ function classRecordFromCloud(row: CloudClassRecord): ClassRecord {
   };
 }
 
-export async function fetchClassRecords(date?: string): Promise<ClassRecord[]> {
+export async function fetchClassRecords(date?: string, end?: string): Promise<ClassRecord[]> {
   const supabase = requireSupabase();
   const rows: CloudClassRecord[] = [];
   for (let offset = 0; ; offset += 1000) {
     let query = supabase.from("class_records").select("*");
-    if (date) query = query.eq("date", date);
-    const { data, error } = await query.order("date", { ascending: false }).range(offset, offset + 999);
+    if (date) query = end ? query.gte("date", date).lte("date", end) : query.eq("date", date);
+    const { data, error } = await query
+      .order("date", { ascending: false })
+      .order("id")
+      .range(offset, offset + 999);
     if (error) throw error;
     const page = (data || []) as CloudClassRecord[];
     rows.push(...page);
@@ -94,55 +98,30 @@ export async function fetchClassRecords(date?: string): Promise<ClassRecord[]> {
   return rows.map(classRecordFromCloud);
 }
 
-export async function fetchTimetableClassesForDate(date: string): Promise<TimetableClass[]> {
-  const supabase = requireSupabase();
-  const { data: timetableSet, error: setError } = await supabase
-    .from("timetable_sets")
-    .select("effective_from")
-    .eq("status", "ready")
-    .lte("effective_from", date)
-    .order("effective_from", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (setError) throw setError;
-  if (!timetableSet) return [];
-
-  const { data, error } = await supabase
-    .from("timetable_classes")
-    .select("*")
-    .eq("effective_from", timetableSet.effective_from)
-    .eq("day_of_week", new Date(`${date}T12:00:00`).getDay());
-  if (error) throw error;
-
-  const rows = (data || []) as CloudTimetableClass[];
-  return rows.map((row) => ({
-      id: row.id,
-      effectiveFrom: row.effective_from,
-      dayOfWeek: row.day_of_week,
-      slot: row.slot,
-      subjectCode: row.subject_code,
-      subjectName: row.subject_name,
-      teacherCode: row.teacher_code,
-      teacherName: row.teacher_name,
-      department: row.department,
-      programme: row.programme,
-      section: row.section,
-      room: row.room,
-      lectureType: row.lecture_type,
-      sourcePage: row.source_page,
-      confidence: row.confidence,
-    }));
+export function fromTimetable(row: CloudTimetableClass): TimetableClass {
+  return {
+    id: row.id,
+    effectiveFrom: row.effective_from,
+    dayOfWeek: row.day_of_week,
+    slot: row.slot,
+    subjectCode: row.subject_code,
+    subjectName: row.subject_name,
+    teacherCode: row.teacher_code,
+    teacherName: row.teacher_name,
+    department: row.department,
+    programme: row.programme,
+    section: row.section,
+    room: row.room,
+    lectureType: row.lecture_type,
+    sourcePage: row.source_page,
+    confidence: row.confidence,
+  };
 }
 
 export async function stableClassRecordId(date: string, item: TimetableClass) {
-  const identity = [
-    date,
-    item.slot,
-    item.room,
-    item.section,
-    item.subjectCode,
-    item.teacherCode,
-  ].join("|").toLowerCase();
+  const identity = [date, item.slot, item.room, item.section, item.subjectCode, item.teacherCode]
+    .join("|")
+    .toLowerCase();
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(identity)));
   digest[6] = (digest[6] & 0x0f) | 0x50;
   digest[8] = (digest[8] & 0x3f) | 0x80;
@@ -162,7 +141,7 @@ export async function uploadTimetableClasses(classes: TimetableClass[]) {
     throw new Error("A timetable upload must contain one effective-from date.");
   }
 
-  const { error } = await supabase.rpc("replace_timetable_classes", {
+  const { error } = await supabase.rpc("publish_schedule", {
     p_effective_from: effectiveFrom,
     p_classes: classes.map((item) => ({
       id: item.id,
@@ -182,5 +161,73 @@ export async function uploadTimetableClasses(classes: TimetableClass[]) {
       confidence: item.confidence,
     })),
   });
-  if (error) throw error;
+  if (error) throw Error(error.message);
+}
+
+export async function publishedDates(end: string) {
+  const { data, error } = await requireSupabase()
+    .from("timetable_sets")
+    .select("effective_from")
+    .eq("status", "ready")
+    .lte("effective_from", end)
+    .order("effective_from", { ascending: false });
+  if (error) throw new Error(error.message);
+  return [...new Set((data || []).map((row) => String(row.effective_from)))];
+}
+export async function weekRows(date: string) {
+  const rows: TimetableClass[] = [];
+  for (let start = 0; ; start += 500) {
+    const { data, error } = await requireSupabase()
+      .from("timetable_classes")
+      .select("*")
+      .eq("effective_from", date)
+      .order("id")
+      .range(start, start + 499);
+    if (error) throw new Error(error.message);
+    rows.push(...(data || []).map(fromTimetable));
+    if (!data || data.length < 500) return rows;
+  }
+}
+export async function schedule(start: string, end: string) {
+  const dates = await publishedDates(end);
+  const weeks = new Map<string, TimetableClass[]>();
+  const { data, error } = await requireSupabase().rpc("makeup_schedule", { from_day: start, to_day: end });
+  if (error) throw new Error(error.message);
+  const rows: (TimetableClass & { date: string })[] = [];
+  for (let date = start; date <= end; date = offset(date, 1)) {
+    const day = new Date(date + "T12:00:00Z").getUTCDay();
+    const version = dates.find((v) => v <= date);
+    if (version) {
+      if (!weeks.has(version)) weeks.set(version, await weekRows(version));
+      for (const item of weeks.get(version)!) if (item.dayOfWeek === day) rows.push({ ...item, date });
+    }
+    for (const m of data || [])
+      if (m.day === date) {
+        const source = weeks
+          .get(version || "")
+          ?.find((t) => t.section === m.section && t.teacherCode === m.teacher_code);
+        rows.push({
+          id: m.id,
+          date,
+          effectiveFrom: date,
+          dayOfWeek: day,
+          slot: m.slot,
+          subjectCode: "MU-" + m.id.slice(0, 8),
+          subjectName: m.subject_name,
+          teacherName: m.teacher_name,
+          teacherCode: m.teacher_code,
+          room: m.room,
+          section: m.section,
+          department: source?.department || "",
+          programme: source?.programme || m.section,
+          lectureType: "Lecture",
+          sourcePage: 0,
+          confidence: "high",
+        });
+      }
+  }
+  return rows;
+}
+export function fetchTimetableClassesForDate(date: string) {
+  return schedule(date, date);
 }

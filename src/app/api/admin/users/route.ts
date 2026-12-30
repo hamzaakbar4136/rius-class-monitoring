@@ -47,14 +47,45 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "The request body must be a JSON object." }, { status: 400 });
   }
 
-  const body = parsedBody as { name?: unknown; email?: unknown; password?: unknown; role?: unknown; teacherCode?: unknown };
+  const body = parsedBody as {
+    name?: unknown;
+    email?: unknown;
+    password?: unknown;
+    role?: unknown;
+    teacherCode?: unknown;
+  };
+  const change = parsedBody as { action?: string; id?: string; password?: string };
+  if (change.action === "delete" || change.action === "reset") {
+    if (typeof change.id !== "string" || change.id === authData.user.id)
+      return NextResponse.json({ error: "Choose another account." }, { status: 400 });
+    const { data: target, error } = await adminClient
+      .from("profiles")
+      .select("email")
+      .eq("id", change.id)
+      .single();
+    if (error || !target) return NextResponse.json({ error: "Account not found." }, { status: 404 });
+    if (change.action === "reset" && (typeof change.password !== "string" || change.password.length < 8))
+      return NextResponse.json({ error: "Use at least eight characters." }, { status: 400 });
+    const result =
+      change.action === "delete"
+        ? await adminClient.auth.admin.deleteUser(change.id)
+        : await adminClient.auth.admin.updateUserById(change.id, { password: change.password });
+    if (result.error) return NextResponse.json({ error: result.error.message }, { status: 400 });
+    await adminClient
+      .from("activity_log")
+      .insert({ actor: authData.user.email, action: change.action, entity: "accounts", details: target.email });
+    return NextResponse.json({ ok: true });
+  }
   const name = typeof body.name === "string" ? body.name.trim() : "";
   const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
   const password = typeof body.password === "string" ? body.password : "";
   const role = isAppRole(body.role) ? body.role : null;
   const teacherCode = typeof body.teacherCode === "string" ? body.teacherCode.trim() : "";
   if (!name || !email || password.length < 8 || !role || !roles.includes(role)) {
-    return NextResponse.json({ error: "Provide a name, valid email, password of at least 8 characters, and valid role." }, { status: 400 });
+    return NextResponse.json(
+      { error: "Provide a name, valid email, password of at least 8 characters, and valid role." },
+      { status: 400 },
+    );
   }
   if (role === "teacher" && !teacherCode) {
     return NextResponse.json({ error: "A teacher code is required for teacher accounts." }, { status: 400 });
@@ -66,7 +97,10 @@ export async function POST(request: Request) {
     email_confirm: true,
   });
   if (createError || !created.user) {
-    return NextResponse.json({ error: createError?.message || "Could not create the authentication account." }, { status: 400 });
+    return NextResponse.json(
+      { error: createError?.message || "Could not create the authentication account." },
+      { status: 400 },
+    );
   }
 
   const { error: insertError } = await adminClient.from("profiles").insert({
@@ -80,10 +114,18 @@ export async function POST(request: Request) {
   if (insertError) {
     const { error: deleteError } = await adminClient.auth.admin.deleteUser(created.user.id);
     if (deleteError) {
-      return NextResponse.json({ error: `Profile creation failed: ${insertError.message}. Account cleanup failed: ${deleteError.message}` }, { status: 500 });
+      return NextResponse.json(
+        {
+          error: `Profile creation failed: ${insertError.message}. Account cleanup failed: ${deleteError.message}`,
+        },
+        { status: 500 },
+      );
     }
     return NextResponse.json({ error: insertError.message }, { status: 400 });
   }
 
+  await adminClient
+    .from("activity_log")
+    .insert({ actor: authData.user.email, action: "create", entity: "accounts", details: email });
   return NextResponse.json({ id: created.user.id }, { status: 201 });
 }

@@ -6,6 +6,9 @@ export type AppSession = {
   name: string;
   email: string;
   role: AppRole;
+  roles: AppRole[];
+  building: string;
+  department: string;
   teacherCode: string | null;
 };
 
@@ -25,6 +28,9 @@ function profileFromRow(row: {
   display_name: string;
   email: string;
   role: AppRole;
+  extra_roles?: AppRole[];
+  building?: string;
+  department?: string;
   teacher_code: string | null;
   active: boolean;
   created_at: string;
@@ -34,6 +40,9 @@ function profileFromRow(row: {
     name: row.display_name,
     email: row.email,
     role: row.role,
+    roles: [row.role, ...(row.extra_roles || [])],
+    building: row.building || "",
+    department: row.department || "",
     teacherCode: row.teacher_code,
     active: row.active,
     createdAt: row.created_at,
@@ -41,7 +50,7 @@ function profileFromRow(row: {
 }
 
 export function homePathForRole(role: AppRole) {
-  if (role === "admin") return "/admin/timetable";
+  if (role === "admin") return "/admin";
   if (role === "teacher") return "/makeup-request";
   return "/monitor";
 }
@@ -54,7 +63,7 @@ export async function getAppSession(): Promise<AppSession | null> {
 
   const { data: row, error } = await supabase
     .from("profiles")
-    .select("id, display_name, email, role, teacher_code, active, created_at")
+    .select("*")
     .eq("id", sessionData.session.user.id)
     .maybeSingle();
   if (error) throw error;
@@ -87,10 +96,7 @@ export async function signOut() {
 
 export async function listAppUsers(): Promise<AppProfile[]> {
   const supabase = requireSupabase();
-  const { data, error } = await supabase
-    .from("profiles")
-    .select("id, display_name, email, role, teacher_code, active, created_at")
-    .order("created_at", { ascending: false });
+  const { data, error } = await supabase.from("profiles").select("*").order("created_at", { ascending: false });
   if (error) throw error;
   return (data || []).map(profileFromRow);
 }
@@ -127,6 +133,6 @@ export async function createAppUser(
       teacherCode: teacherCode.trim(),
     }),
   });
-  const result = await response.json() as { error?: string };
+  const result = (await response.json()) as { error?: string };
   if (!response.ok) throw new Error(result.error || "Could not create user.");
 }

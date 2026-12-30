@@ -1,9 +1,12 @@
+import { weekRows } from "./cloud";
+import { interval } from "./academic";
 import { getSupabase } from "./supabase";
 
-export type MakeupRequestStatus = "pending" | "approved" | "rejected";
+export type MakeupRequestStatus = "pending" | "approved" | "completed" | "rejected";
 
 export type MakeupRequest = {
   id: string;
+  sourceId: string | null;
   teacherUserId: string;
   teacherName: string;
   teacherCode: string;
@@ -24,6 +27,7 @@ export type MakeupRequest = {
 
 type CloudMakeupRequest = {
   id: string;
+  source_record_id: string | null;
   teacher_user_id: string;
   teacher_name: string;
   teacher_code: string;
@@ -51,6 +55,7 @@ function requireSupabase() {
 function fromCloud(row: CloudMakeupRequest): MakeupRequest {
   return {
     id: row.id,
+    sourceId: row.source_record_id,
     teacherUserId: row.teacher_user_id,
     teacherName: row.teacher_name,
     teacherCode: row.teacher_code,
@@ -71,12 +76,18 @@ function fromCloud(row: CloudMakeupRequest): MakeupRequest {
 }
 
 export async function fetchMakeupRequests() {
-  const { data, error } = await requireSupabase()
-    .from("makeup_requests")
-    .select("*")
-    .order("created_at", { ascending: false });
-  if (error) throw error;
-  return ((data || []) as CloudMakeupRequest[]).map(fromCloud);
+  const requests: MakeupRequest[] = [];
+  for (let start = 0; ; start += 500) {
+    const { data, error } = await requireSupabase()
+      .from("makeup_requests")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .order("id")
+      .range(start, start + 499);
+    if (error) throw Error(error.message);
+    requests.push(...(data || []).map(fromCloud));
+    if (!data || data.length < 500) return requests;
+  }
 }
 
 export async function submitMakeupRequest(request: {
@@ -101,7 +112,7 @@ export async function submitMakeupRequest(request: {
     })
     .select("*")
     .single();
-  if (error) throw error;
+  if (error) throw new Error(error.message);
   return fromCloud(data as CloudMakeupRequest);
 }
 
@@ -126,12 +137,15 @@ export async function reviewMakeupRequest(
     .eq("status", "pending")
     .select("*")
     .single();
-  if (error) throw error;
+  if (error) throw new Error(error.message);
   return fromCloud(data as CloudMakeupRequest);
 }
 
 function normalizeSlot(value: string) {
-  return value.trim().toLowerCase().replace(/\s*(?:to|-)\s*/g, "-");
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/\s*(?:to|-)\s*/g, "-");
 }
 
 export async function getAvailableRooms(date: string, slot: string) {
@@ -148,18 +162,22 @@ export async function getAvailableRooms(date: string, slot: string) {
   if (setError) throw setError;
   if (!timetableSet) throw new Error("No published timetable is available for this date.");
 
-  const { data: scheduled, error: scheduleError } = await supabase
-    .from("timetable_classes")
-    .select("effective_from, day_of_week, slot, room")
-    .eq("effective_from", timetableSet.effective_from);
-  if (scheduleError) throw scheduleError;
-
-  const schedule = (scheduled || []) as Array<{ effective_from: string; day_of_week: number; slot: string; room: string }>;
+  const schedule = await weekRows(timetableSet.effective_from);
+  const span = interval(slot);
   const rooms = new Set(schedule.map((item) => item.room.trim()).filter(Boolean));
   if (rooms.size === 0) throw new Error("No room catalogue is available for this timetable date.");
   const occupiedByClasses = new Set(
     schedule
-      .filter((item) => item.day_of_week === weekday && normalizeSlot(item.slot) === normalizeSlot(slot))
+      .filter(
+        (item) =>
+          item.dayOfWeek === weekday &&
+          (() => {
+            const range = interval(item.slot);
+            return range && span
+              ? range[0] < span[1] && range[1] > span[0]
+              : normalizeSlot(item.slot) === normalizeSlot(slot);
+          })(),
+      )
       .map((item) => item.room.trim().toLowerCase())
       .filter(Boolean),
   );
@@ -169,8 +187,10 @@ export async function getAvailableRooms(date: string, slot: string) {
     p_slot: slot,
   });
   if (approvedError) throw approvedError;
-  const occupied = new Set(((approved || []) as Array<{ room: string }>).map((item) => item.room.trim().toLowerCase()));
-  return Array.from(rooms).filter((room) =>
-    !occupiedByClasses.has(room.toLowerCase()) && !occupied.has(room.toLowerCase()),
-  ).sort();
+  const occupied = new Set(
+    ((approved || []) as Array<{ room: string }>).map((item) => item.room.trim().toLowerCase()),
+  );
+  return Array.from(rooms)
+    .filter((room) => !occupiedByClasses.has(room.toLowerCase()) && !occupied.has(room.toLowerCase()))
+    .sort();
 }

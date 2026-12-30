@@ -4,3 +4,6 @@ out/
 .env*.local
 .DS_Store
 *.log
+
+.rius-tools/
+*.tsbuildinfo

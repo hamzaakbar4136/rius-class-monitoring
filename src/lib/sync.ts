@@ -1,20 +1,23 @@
 import { db, type ClassRecord, type SyncOutboxItem, type TimetableSet } from "./db";
 import { getSupabase } from "./supabase";
 
-export async function queueClassRecord(record: ClassRecord) {
+export async function queueClassRecord(record: ClassRecord, ownerId: string) {
   const now = new Date().toISOString();
   const pending: ClassRecord = { ...record, syncState: "pending", syncUpdatedAt: now };
-  await db.classRecords.put(pending);
-  await db.syncOutbox.put({
-    id: `classRecord:${record.id}`,
-    entity: "classRecord",
-    entityId: record.id,
-    operation: "upsert",
-    payload: pending,
-    createdAt: now,
-    attempts: 0,
-    lastAttemptAt: null,
-    error: null,
+  await db.transaction("rw", db.classRecords, db.syncOutbox, async () => {
+    await db.classRecords.put(pending);
+    await db.syncOutbox.put({
+      ownerId,
+      id: `classRecord:${ownerId}:${record.id}`,
+      entity: "classRecord",
+      entityId: record.id,
+      operation: "upsert",
+      payload: pending,
+      createdAt: now,
+      attempts: 0,
+      lastAttemptAt: null,
+      error: null,
+    });
   });
 }
 
@@ -36,15 +39,24 @@ export async function queueTimetableSet(set: TimetableSet) {
 }
 
 export async function getSyncSummary() {
-  const pending = await db.syncOutbox.count();
-  return { pending, synced: pending === 0 };
+  const owner = (await getSupabase()?.auth.getSession())?.data.session?.user.id;
+  const waiting = await db.syncOutbox.filter((item) => !item.ownerId || item.ownerId === owner).toArray();
+  return { pending: waiting.length, synced: !waiting.length, error: waiting.find((i) => i.error)?.error };
 }
 
 export async function markOutboxSynced(item: SyncOutboxItem) {
   await db.syncOutbox.delete(item.id);
 }
 
-export async function syncNow() {
+let running: ReturnType<typeof flushQueue> | undefined;
+export function syncNow() {
+  if (!running)
+    running = flushQueue().finally(() => {
+      running = undefined;
+    });
+  return running;
+}
+async function flushQueue() {
   const supabase = getSupabase();
   if (!supabase) {
     return { synced: 0, pending: await db.syncOutbox.count(), mode: "offline" as const };
@@ -59,6 +71,7 @@ export async function syncNow() {
   let synced = 0;
 
   for (const item of items) {
+    if (item.ownerId && item.ownerId !== sessionData.session.user.id) continue;
     try {
       if (item.entity === "classRecord") {
         const record = item.payload as ClassRecord;
@@ -68,11 +81,15 @@ export async function syncNow() {
           .eq("id", record.id)
           .maybeSingle();
 
+        if (remoteResult.error) throw remoteResult.error;
         if (remoteResult.data?.updated_at) {
           const remoteTime = new Date(remoteResult.data.updated_at).getTime();
           const localTime = new Date(record.updatedAt).getTime();
           if (remoteTime > localTime) {
-            await db.classRecords.update(record.id, { syncState: "conflict", syncUpdatedAt: new Date().toISOString() });
+            await db.classRecords.update(record.id, {
+              syncState: "conflict",
+              syncUpdatedAt: new Date().toISOString(),
+            });
             await db.syncOutbox.update(item.id, {
               attempts: item.attempts + 1,
               lastAttemptAt: new Date().toISOString(),
@@ -108,8 +125,15 @@ export async function syncNow() {
         });
         if (result.error) throw result.error;
 
-        await db.classRecords.update(record.id, { syncState: "synced", syncUpdatedAt: new Date().toISOString() });
-        await markOutboxSynced(item);
+        await db.transaction("rw", db.classRecords, db.syncOutbox, async () => {
+          const latest = await db.syncOutbox.get(item.id);
+          if ((latest?.payload as ClassRecord)?.updatedAt !== record.updatedAt) return;
+          await db.classRecords.update(record.id, {
+            syncState: "synced",
+            syncUpdatedAt: new Date().toISOString(),
+          });
+          await markOutboxSynced(item);
+        });
         synced += 1;
       }
 
@@ -138,7 +162,7 @@ export async function syncNow() {
       await db.syncOutbox.update(item.id, {
         attempts: item.attempts + 1,
         lastAttemptAt: new Date().toISOString(),
-        error: error instanceof Error ? error.message : "Sync failed",
+        error: error instanceof Error ? error.message : "Sync failed. Retry online.",
       });
     }
   }
